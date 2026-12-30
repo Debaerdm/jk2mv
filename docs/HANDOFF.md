@@ -1,11 +1,16 @@
-# Passation : l'état après l'intégration du 2026-10-11
+# Passation : l'état au 2026-12-30
 
 Ce fichier dit où en est `master` et comment continuer sur la machine Windows du propriétaire. Le détail par phase est dans docs/ROADMAP.md (une liste « Avancement » par phase), les cvars et commandes dans CVARS.rst.
 
 ## Où en est la branche
 
 - Le travail vit maintenant sur `master`, la branche par défaut : le propriétaire travaille seul et pousse directement sur `master`. `claude/explore-codebase-A8IMd` reste à 2de7198 (la fin de l'intégration du 2026-10-05) comme historique ; on n'y ajoute plus rien. L'historique reste linéaire, sans commit de fusion.
-- Ce tour (2026-10-11) a repris trois branches locales par cherry-pick, dans cet ordre :
+- **Tour du 2026-12-30, sur la machine Windows**, repris par cherry-pick des branches locales de la troisième vague, chacune relue puis testée avant d'être poussée :
+  - `vq11-motionblur` : le flou de mouvement en temps réel (`r_motionBlur`), avec la correction du ralenti (la fraction de milliseconde de l'horloge du jeu passe au renderer) ;
+  - `bm8-botramp` : `sv_benchBotSnapshots`, `tools/bench/svramp.py`, les réglages d'un serveur à 40 Hz, et deux correctifs Win32 (minuteur de 1 ms d'un serveur qu'on ne voit pas, console dont la sortie est redirigée) ;
+  - `sv5-fragments` : les fragments des gros messages au débit du client (`sv_fastFragments`) ;
+  - `vq3-px12` : captures et vidéo relues en arrière-plan, MJPEG encodé sur plusieurs threads (`r_captureAsync`), glow des miroirs et portails limité à leur surface. Fusionné avec « a capture without memory fails alone » : sans mémoire, l'encodage en arrière-plan rend la main à la lecture directe.
+- Le tour du 2026-10-11 a repris trois branches locales par cherry-pick, dans cet ordre :
   - `claude/fe3-ghoul2-cache` : les deux premiers caches de FE-3 (liste des os utilisés par instance, shader de chaque surface pour le dernier skin et le dernier modèle) et `bench_ghoul2` sorti des dénormaux ; restent les caches (c), (d) et (e) de ROADMAP.md.
   - `claude/review-notes-server` : les notes basses de SV-11 (noms de démo refusés, fichier fini net après une erreur d'écriture, chemins longs, `svstoprecord all`, client non pur), SV-3 (snapshot complet quand la base du delta est sortie de l'anneau du client), SV-13, BM-7 et SV-2 (`bench_huffman`) ; restent celles listées plus bas, surtout le démarrage d'une démo dans la frame serveur.
   - `claude/review-notes-client` : les notes basses côté client (capture sans mémoire, `vid_restart` pendant que le renderer est arrêté, page Advanced, dlights, FOV, outils démo, jk2bench.ps1, spawn, testscene) et deux scènes FE-16 (`OneInstanceTwoViews`, `SharedSkin`) ; restent celles listées plus bas, surtout ce qui demande les assets retail, un GPU ou Windows.
@@ -19,14 +24,19 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
 
 ## Ce qui a été vérifié
 
-- **Ce tour, sous Linux** (Ubuntu 24.04, GCC 13.3, Ninja Release, `-DBuildTests=ON -DSmokeTests=ON -DUseInternalMiniZip=ON`, Mesa llvmpipe et SDL offscreen) :
+- **Tour du 2026-12-30, sous Windows** (MSVC 2022 x64, RTX 4080, assets retail) :
+  - ctest : 878 tests, tous verts, les tests Kyle compris (jamais passés auparavant avec les caches de FE-3 ; 827 sur 827 pour 634f04a) ; `smoke_render` et `smoke_client` verts dans de vraies fenêtres ;
+  - étape 1 de la piste 1.05 : serveur dédié avec 8 bots sur ffa_bespin à 40 Hz (p99 à 12 % du budget), `svrecord all`, changement de carte, client en `preset ultra` ;
+  - `r_motionBlur` : deux vidéos d'une démo de sabre à timescale 0.05 identiques au bit près, images floutées regardées ; les lignes Render Scale, Light Priority et Motion Blur de la page Advanced vues et cliquées dans le vrai menu ;
+  - `sv_fastFragments` : à rate 25000, gamestate reçu en 162 ms contre 1 156 ms avec 0, par un vrai client à travers `tests/net/netchan_timing.py` ;
+  - `r_captureAsync` : vidéos de `testscene ffa_bespin ... spin` identiques octet pour octet avec 0 et 1, en MJPEG et en brut.
+- **Tour du 2026-10-11, sous Linux** (Ubuntu 24.04, GCC 13.3, Ninja Release, `-DBuildTests=ON -DSmokeTests=ON -DUseInternalMiniZip=ON`, Mesa llvmpipe et SDL offscreen) :
   - le build complet passe ; aucun avertissement de GCC ne tombe sur une ligne changée par ce tour (ceux qui restent sont dans du code plus ancien et dans mvsdk) ;
   - ctest : 816 tests, 813 passent et 3 sont sautés (les tests Kyle, sans `assets0.pk3`). Le compte comprend les trois tests de fumée (`smoke_server`, `smoke_client`, `smoke_render`), `test_ghoul2_cache` (8), les passes `--quick` de `bench_ghoul2` et `bench_huffman`, les 3 tests des correctifs de CI (deux tests Huffman, `macos_gl_types`) et les 18 tests de l'étape 1 de la piste 1.05 (ci-dessous) ;
   - l'étape 1 de la piste 1.05, rebasée sur l'intégration : chaque commit se construit et passe les tests unitaires (`-LE smoke`). Ses 18 tests : `test_mv_limits` (5), `test_sv_init_clients` (5), `limits_census` et `limits_census_selftest`, et dans `test_sv_world_clip`, `test_qcommon_huffman` et `test_sv_demo` trois tests qui figent les valeurs 1.02-1.04 et trois sondes. `tests/limits/verify_fold.py` contre sa base (PROTOCOL-1.05.md §8) : 228 objets identiques et les 4 de botlib attendus ; à chaque commit de l'étape qui touche src/, aucune autre différence ;
   - les 21 tests FE-16 sur les modèles synthétiques, dont `OneInstanceTwoViews` et `SharedSkin`, passent avec les caches de FE-3 sans changer une valeur ;
   - `tools_jk2bench` n'est pas dans ce compte : CMake ne le crée que là où il trouve `pwsh`, absent de cette machine.
 - **CI GitHub :** verte sur 599603d, avant l'étape 1 de la piste 1.05 (tous les jobs de `build.yml` et `tests.yml` : Windows x64, Win32 et v141_xp, Linux, macOS arm64, Debug et Release). L'étape 1 n'avait pas encore tourné en CI quand ce fichier a été écrit.
-- **Pas vérifié pour ce tour :** rien n'a tourné en jeu ni sur les assets retail (les 3 tests Kyle compris). À faire d'abord sur la machine Windows : build.ps1, ctest avec `JK2MV_TEST_BASE` (les tests Kyle doivent passer avec les caches de FE-3), puis un tour en jeu.
 - **Sur `integ5`** (2026-10-05, Windows, avant ce tour) :
   - **Build propre** (Ninja, MSVC 2022 x64 Release) : aucun nouvel avertissement. Restent les C4311/C4312 de src/mvsdk/tools/rcc et l'avertissement de q3lcc sur src/mvsdk/code/ui/ui_main.c:7793, tous deux dans mvsdk.
   - **Tests unitaires** : 778, tous verts. Les 3 tests Ghoul2 sur Kyle sont sautés sans assets ; avec `JK2MV_TEST_BASE` qui pointe sur un base\ retail, `test_ghoul2` passait 22/22 (24 tests depuis ce tour).
@@ -46,9 +56,10 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
 
 - **Feuille de route :** la ligne « Reste » de chaque phase dans docs/ROADMAP.md. En bref :
   - BM-3 et BM-4 (baseline et images de référence sur ta machine), dont dépendent les critères chiffrés ;
-  - le glow dans les vues miroir et portail (VQ-3), le readback PBO et libjpeg-turbo (PX-12), un test scripté des refus hors démo (critère 2 de la phase 2) ;
+  - un test scripté des refus hors démo (critère 2 de la phase 2) ;
   - le reste de FE-3 (caches (c), (d) et (e)), FE-4, FE-5, RB-4/RB-3 et RB-5 ;
-  - BM-8/9, SV-5, SV-14b et BM-13/14.
+  - BM-13/14, et l'écriture de `sv_statsLog` hors de la frame serveur.
+- **Branches locales de la troisième vague pas encore reprises** (base 2de7198, relectures incomplètes) : `bm3-baseline`, `port-cxx11`, `fe-ghoul2-cpu`, `rb5-world-vbo` (à terminer), et ce qui reste d'utile dans `lows-client` et `lows-server`.
 - **Protocole 1.05 :** le propriétaire a tranché les 5 questions ouvertes (docs/PROTOCOL-1.05.md §7) : on relève toutes les limites, un serveur 1.05 refuse les clients 1.02-1.04, et le gameplay du mode 1.05 peut changer (liste à arrêter avant l'étape 3). L'étape 1 est faite sur `master` (§8) : le moteur lit les limites du protocole courant à l'exécution (`MV_MaxClients()`, `MV_MaxGEntities()` et `MV_ENTITYNUM_*` de `qcommon/mv_limits.h`), toujours 32 joueurs et 1024 entités pour tous les protocoles, sans changer le comportement.
   - Ce qui le vérifie :
     - le recensement (ctest `limits_census`, et `limits_census_selftest` pour ses propres règles) : chaque usage restant de `MAX_CLIENTS`, `MAX_GENTITIES`, `GENTITYNUM_BITS`, des `ENTITYNUM_*` et des configstrings qui suivent `MAX_CLIENTS` est classé, avec sa raison, dans `tests/limits/allowlist.txt` ;
@@ -71,7 +82,7 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
   - Menus :
     - après un réglage latched fait à la console, les copies des pages retail montrent la valeur courante (comme en retail) : laissé tel quel ;
     - le crochet de clic des relectures n'est pas dans l'arbre : pas ajouté, il mettrait dans le jeu livré une commande qui clique à la place du joueur ; à réserver à un build de test si on le veut ;
-    - « FX system out of effects » après un `vid_restart` au menu principal puis une partie locale mise en pause (sans doute ancien) : pas reproduit, il faut le cgame et les assets retail .
+    - « FX system out of effects » après un `vid_restart` au menu principal puis une partie locale mise en pause (sans doute ancien) : pas reproduit, il faut le cgame et les assets retail.
   - Rendu :
     - le flou vidéo sans cible RGBA16 rendable abandonne au premier échec (un message, et l'enregistrement continue sans flou) ; pas de repli 8 bits, et ce chemin n'a pas pu tourner (llvmpipe et les GPU essayés rendent en 16 bits) ;
     - l'alpha-to-coverage d'un mod avec un alpha de sommet constant inférieur à 1 laisse passer une partie du fond : pas changé, aucun shader retail ne le fait et choisir les shaders qui gardent l'A2C demande un mod qui le fait ;
