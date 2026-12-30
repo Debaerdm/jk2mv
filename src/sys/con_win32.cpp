@@ -201,7 +201,10 @@ static void CON_Show( void )
 	if (!GetConsoleWindow())
 		return;
 
-	GetConsoleScreenBufferInfo( qconsole_hout, &binfo );
+	// the output may not be the console's (jk2mvded > file, run from a
+	// console), and binfo would hold garbage
+	if ( !GetConsoleScreenBufferInfo( qconsole_hout, &binfo ) )
+		return;
 
 	// if we're in the middle of printf, don't bother writing the buffer
 	if( !qconsole_drawinput )
