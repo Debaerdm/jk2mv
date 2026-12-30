@@ -89,6 +89,11 @@ typedef struct aviFileData_s
 	// cl_aviMotionBlur: engine frames blended into each video frame
 	int				blendFrames;
 	int				blendIndex;
+
+	// r_captureAsync: frames read back in the background, written later
+	int				framesInFlight;
+	int				lastFrameSize;	// of the frame in frameBuffer
+	qboolean		closing;		// CL_CloseAVI writing the frames in flight
 } aviFileData_t;
 
 static aviFileData_t afd;
@@ -432,12 +437,59 @@ static void CL_ChooseVideoAudio( void )
 
 /*
   ===============
-  CL_OpenAVIForWriting
+  CL_CreateAVIFiles
 
-  Creates an AVI file and gets it into a state where
-  writing the actual data can begin
+  The video file and its temporary index, named fileName
   ===============
 */
+static qboolean CL_CreateAVIFiles( const char *fileName )
+{
+	if( ( afd.f = FS_FOpenFileWrite( fileName ) ) <= 0 )
+		return qfalse;
+
+	if( ( afd.idxF = FS_FOpenFileWrite( CL_AVIIndexFileName( fileName ) ) ) <= 0 )
+	{
+		FS_FCloseFile( afd.f );
+		return qfalse;
+	}
+
+	Q_strncpyz( afd.fileName, fileName, MAX_QPATH );
+	afd.isFifo = FS_IsFifo( afd.fileName );
+	return qtrue;
+}
+
+/*
+  ===============
+  CL_StartAVIData
+
+  Space for the header, written for real when the file is finished, and the
+  start of the index, in the files CL_CreateAVIFiles opened
+  ===============
+*/
+static void CL_StartAVIData( void )
+{
+	afd.fileSize = 0;
+	afd.moviSize = 0;
+	afd.numIndices = 0;
+	afd.numVideoFrames = 0;
+	afd.numAudioFrames = 0;
+	afd.maxRecordSize = 0;
+	afd.a.totalBytes = 0;
+
+	// This doesn't write a real header, but allocates the
+	// correct amount of space at the beginning of the file
+	CL_WriteAVIHeader( );
+
+	SafeFS_Write( buffer, bufIndex, afd.f );
+	afd.fileSize = bufIndex;
+
+	bufIndex = 0;
+	START_CHUNK( "idx1" );
+	SafeFS_Write( buffer, bufIndex, afd.idxF );
+
+	afd.moviSize = 4; // For the "movi"
+}
+
 static void CL_FreeVideoFrameBuffer( void )
 {
 	if ( afd.frameBuffer ) {
@@ -447,6 +499,14 @@ static void CL_FreeVideoFrameBuffer( void )
 	afd.frameBufferSize = 0;
 }
 
+/*
+  ===============
+  CL_OpenAVIForWriting
+
+  Creates an AVI file and gets it into a state where
+  writing the actual data can begin
+  ===============
+*/
 qboolean CL_OpenAVIForWriting( const char *fileName )
 {
 	if( afd.fileOpen )
@@ -472,27 +532,17 @@ qboolean CL_OpenAVIForWriting( const char *fileName )
 		return qfalse;
 	}
 
-	if( ( afd.f = FS_FOpenFileWrite( fileName ) ) <= 0 )
+	if( !CL_CreateAVIFiles( fileName ) )
 	{
 		CL_FreeVideoFrameBuffer();
 		return qfalse;
 	}
-
-	if( ( afd.idxF = FS_FOpenFileWrite( CL_AVIIndexFileName( fileName ) ) ) <= 0 )
-	{
-		FS_FCloseFile( afd.f );
-		CL_FreeVideoFrameBuffer();
-		return qfalse;
-	}
-
-	Q_strncpyz( afd.fileName, fileName, MAX_QPATH );
 
 	afd.frameRate = cl_aviFrameRate->integer;
 	CL_StartVideoBlend();
 	afd.framePeriod = (int)( 1000000.0f / afd.frameRate );
 	afd.width = cls.glconfig.vidWidth;
 	afd.height = cls.glconfig.vidHeight;
-	afd.isFifo = FS_IsFifo( afd.fileName );
 
 	if( cl_aviMotionJpeg->integer )
 		afd.motionJpeg = qtrue;
@@ -500,19 +550,11 @@ qboolean CL_OpenAVIForWriting( const char *fileName )
 		afd.motionJpeg = qfalse;
 
 	CL_ChooseVideoAudio();
+	CL_StartAVIData();
 
-	// This doesn't write a real header, but allocates the
-	// correct amount of space at the beginning of the file
-	CL_WriteAVIHeader( );
-
-	SafeFS_Write( buffer, bufIndex, afd.f );
-	afd.fileSize = bufIndex;
-
-	bufIndex = 0;
-	START_CHUNK( "idx1" );
-	SafeFS_Write( buffer, bufIndex, afd.idxF );
-
-	afd.moviSize = 4; // For the "movi"
+	// nothing in flight from an earlier recording can come in
+	if( re.DiscardCapturedFrames )
+		re.DiscardCapturedFrames();
 	afd.fileOpen = qtrue;
 
 	return qtrue;
@@ -672,6 +714,8 @@ qboolean CL_OpenMP4ForWriting( const char *fileName )
 		}
 	}
 
+	if( re.DiscardCapturedFrames )
+		re.DiscardCapturedFrames();
 	afd.fileOpen = qtrue;
 
 	Com_Printf( "recording %s (%s, %s fps, crf %s, %s)%s\n", fileName, size, rate, crf, preset,
@@ -787,35 +831,73 @@ static qboolean CL_CloseMP4( void )
 	return qtrue;
 }
 
+static qboolean CL_FinishAVIFile( void );
+static void CL_EndAVIRecording( void );
+
 /*
   ===============
-  CL_CheckFileSize
+  CL_SplitAVI
+
+  The file is full: it is finished, and the recording goes on in a new one,
+  the name with a '_' added, with the same settings and the frames in flight
   ===============
 */
-static qboolean CL_CheckFileSize( int bytesToAdd )
+static void CL_SplitAVI( void )
 {
-	unsigned int newFileSize;
+	char name[ MAX_QPATH ];
 
-	newFileSize =
-		afd.fileSize +                // Current file size
+	// a longer name would be cut back to this one, and overwrite the file
+	if( strlen( afd.fileName ) + 1 >= sizeof( name ) )
+	{
+		Com_Printf( S_COLOR_RED "video: %s is full, recording stopped\n", afd.fileName );
+		CL_EndAVIRecording( );
+		CL_FinishAVIFile( );
+		return;
+	}
+	Com_sprintf( name, sizeof( name ), "%s_", afd.fileName );
+
+	CL_FinishAVIFile( );
+	if( !CL_CreateAVIFiles( name ) )
+	{
+		Com_Printf( S_COLOR_RED "video: couldn't create %s, recording stopped\n", name );
+		CL_EndAVIRecording( );
+		return;
+	}
+	CL_StartAVIData( );
+}
+
+/*
+  ===============
+  CL_AVIFileRoom
+
+  The file can take bytesToAdd more, and their index entries
+  ===============
+*/
+static qboolean CL_AVIFileRoom( int64_t bytesToAdd )
+{
+	const int64_t newFileSize =
+		(int64_t)afd.fileSize +       // Current file size
 		bytesToAdd +                  // What we want to add
 		( afd.numIndices * 16 ) +     // The index
 		4;                            // The index size
 
 	// I assume all the operating systems
 	// we target can handle a 2Gb file
-	if( newFileSize > 0x7fffffffu && !afd.isFifo )
-	{
-		// Close the current file...
-		CL_CloseAVI( );
+	return (qboolean)( newFileSize <= 0x7fffffff || afd.isFifo );
+}
 
-		// ...And open a new one
-		CL_OpenAVIForWriting( va( "%s_", afd.fileName ) );
+/*
+  ===============
+  CL_CheckFileSize
 
-		return qtrue;
-	}
-
-	return qfalse;
+  Room for bytesToAdd in the file, or a new file (CL_SplitAVI): if the
+  recording is still on afterwards, the data goes in
+  ===============
+*/
+static void CL_CheckFileSize( int bytesToAdd )
+{
+	if( !CL_AVIFileRoom( bytesToAdd ) )
+		CL_SplitAVI( );
 }
 
 /*
@@ -825,13 +907,12 @@ static qboolean CL_CheckFileSize( int bytesToAdd )
 */
 void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size )
 {
-	int   chunkOffset = afd.fileSize - afd.moviOffset - 8;
-	int   chunkSize = 8 + size;
-	int   paddingSize = PADLEN(size, 2);
 	const byte padding[ 4 ] = { 0 };
 
 	if( !afd.fileOpen )
 		return;
+
+	afd.lastFrameSize = size;
 
 	if( afd.mp4 )
 	{
@@ -846,8 +927,13 @@ void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size )
 	}
 
 	// Chunk header + contents + padding
-	if( CL_CheckFileSize( 8 + size + 2 ) )
+	CL_CheckFileSize( 8 + size + 2 );
+	if( !afd.fileOpen )
 		return;
+
+	int   chunkOffset = afd.fileSize - afd.moviOffset - 8;
+	int   chunkSize = 8 + size;
+	int   paddingSize = PADLEN(size, 2);
 
 	bufIndex = 0;
 	WRITE_STRING( "00dc" );
@@ -865,6 +951,36 @@ void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size )
 		afd.maxRecordSize = size;
 
 	CL_WriteAVIIndexEntry( "00dc", 0x00000010, chunkOffset, size );
+}
+
+/*
+  ===============
+  CL_WriteCapturedFrames
+
+  r_captureAsync: the video frames read back in the background, in the order
+  they were drawn: the ones due, or all of them with flush. A frame that
+  couldn't be read is replaced by the previous one, so the video keeps its
+  length and its sound stays in sync.
+  ===============
+*/
+static void CL_WriteCapturedFrames( qboolean flush )
+{
+	int size;
+
+	if( !re.ReadCapturedFrame )
+		return;
+
+	while( afd.fileOpen && ( size = re.ReadCapturedFrame( afd.frameBuffer, afd.frameBufferSize, flush ) ) != 0 )
+	{
+		afd.framesInFlight = MAX( afd.framesInFlight - 1, 0 );
+		if( size < 0 )
+		{
+			if( afd.lastFrameSize <= 0 )
+				continue;
+			size = afd.lastFrameSize;
+		}
+		CL_WriteAVIVideoFrame( afd.frameBuffer, size );
+	}
 }
 
 #define PCM_BUFFER_SIZE 44100
@@ -896,7 +1012,8 @@ void CL_WriteAVIAudioFrame( const byte *pcmBuffer, int size )
 	}
 
 	// Chunk header + contents + padding
-	if( CL_CheckFileSize( 8 + bytesInBuffer + size + 2 ) )
+	CL_CheckFileSize( 8 + bytesInBuffer + size + 2 );
+	if( !afd.fileOpen )
 		return;
 
 	if( bytesInBuffer + size > PCM_BUFFER_SIZE )
@@ -1010,6 +1127,34 @@ void CL_TakeVideoFrame( void )
 		Com_Error( ERR_DROP, "ERROR: Renderer output dimensions changed while capturing AVI video" );
 	}
 
+	// a full file goes on in a new one between two video frames, the frames
+	// in flight written first, so that its sound and video end together
+	if ( !afd.mp4 && afd.numVideoFrames > 0 &&
+		!CL_AVIFileRoom( (int64_t)( afd.framesInFlight + 2 ) * ( afd.frameBufferSize + 8 + 2 + 16 ) +
+		2 * ( PCM_BUFFER_SIZE + 8 + 2 + 16 ) ) ) {
+		CL_WriteCapturedFrames( qtrue );
+		if ( afd.fileOpen ) {
+			CL_SplitAVI();
+		}
+		if ( !afd.fileOpen ) {
+			return;
+		}
+	}
+
+	// r_captureAsync: read in the background, written CAPTURE_LATENCY
+	// frames later, so the CPU doesn't wait for the GPU to finish the frame
+	if ( re.CaptureFrameAsync && re.CaptureFrameAsync( afd.mp4 ? 1 : AVI_LINE_PADDING,
+		afd.motionJpeg ? Com_Clampi( 1, 100, cl_aviMotionJpegQuality->integer ) : 0 ) ) {
+		afd.framesInFlight++;
+		CL_WriteCapturedFrames( qfalse );
+		return;
+	}
+
+	// read at once, after the frames still in flight
+	CL_WriteCapturedFrames( qtrue );
+	if ( !afd.fileOpen ) {
+		return;
+	}
 	size = CL_CaptureAVIFrame();
 	if ( size < 0 ) {
 		// the renderer had no memory for the motion JPEG frame (it said so)
@@ -1031,25 +1176,65 @@ void CL_TakeVideoFrame( void )
 */
 qboolean CL_CloseAVI( void )
 {
-	int indexRemainder;
-	int indexSize = afd.numIndices * 16;
-	const char *idxFileName = CL_AVIIndexFileName( afd.fileName );
-
 	// AVI file isn't open
 	if( !afd.fileOpen )
 		return qfalse;
 
+	// the frames still being read back go in first, unless writing one of
+	// them is what stops the recording
+	if( !afd.closing )
+	{
+		afd.closing = qtrue;
+		CL_WriteCapturedFrames( qtrue );
+		afd.closing = qfalse;
+
+		// a failed write closed it meanwhile
+		if( !afd.fileOpen )
+			return qfalse;
+	}
+
+	CL_EndAVIRecording( );
+
+	if ( afd.mp4 ) {
+		return CL_CloseMP4();
+	}
+
+	return CL_FinishAVIFile( );
+}
+
+/*
+  ===============
+  CL_EndAVIRecording
+
+  The recording is over: its buffer goes, and any frame still in flight
+  ===============
+*/
+static void CL_EndAVIRecording( void )
+{
 	afd.fileOpen = qfalse;
+
+	if( re.DiscardCapturedFrames )
+		re.DiscardCapturedFrames();
 
 	CL_FreeVideoFrameBuffer();
 	// the renderer's motion JPEG capture buffer, as big as a frame
 	if ( re.FreeCaptureBuffers ) {
 		re.FreeCaptureBuffers();
 	}
+}
 
-	if ( afd.mp4 ) {
-		return CL_CloseMP4();
-	}
+/*
+  ===============
+  CL_FinishAVIFile
+
+  The index goes at the end of the file and the real header at its start
+  ===============
+*/
+static qboolean CL_FinishAVIFile( void )
+{
+	int indexRemainder;
+	int indexSize = afd.numIndices * 16;
+	const char *idxFileName = CL_AVIIndexFileName( afd.fileName );
 
 	FS_Seek( afd.idxF, 4, FS_SEEK_SET );
 	bufIndex = 0;

@@ -1055,6 +1055,7 @@ void GfxInfo_f( void )
 	ri.Printf( PRINT_ALL, "renderer size: %d x %d\n", glConfig.vidWidth, glConfig.vidHeight );
 	R_PostFXRenderScaleInfo();
 	ri.Printf( PRINT_ALL, "display scale: %d%%\n", (int)roundf(glConfig.displayScale * 100.0f));
+	R_CaptureInfo();
 
 	// gamma correction
 	if (r_gammamethod->integer == GAMMA_POSTPROCESSING) {
@@ -1413,6 +1414,7 @@ void R_Init( void ) {
 	R_InitDlightPrograms();
 	R_InitPostFX();
 	R_InitGPUTimers();
+	R_InitCapture();
 #endif
 	R_ModelInit();
 #ifndef DEDICATED
@@ -1454,6 +1456,8 @@ void RE_Shutdown( qboolean destroyWindow ) {
 
 
 #ifndef DEDICATED
+	// screenshots still being read back are written first
+	R_ShutdownCapture();
 	R_ShutdownPostFX();
 	R_ShutdownDlightPrograms();
 	R_ShutdownCaptureBuffers();
@@ -1683,6 +1687,9 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
 	re.SetFrameBlend = RE_SetFrameBlend;
 	re.SetFrameClock = RE_SetFrameClock;
 	re.GetRenderScale = R_PostFXRenderScale;
+	re.CaptureFrameAsync = RE_CaptureFrameAsync;
+	re.ReadCapturedFrame = RE_ReadCapturedFrame;
+	re.DiscardCapturedFrames = RE_DiscardCapturedFrames;
 #endif //!DEDICATED
 	return &re;
 }

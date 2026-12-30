@@ -442,10 +442,13 @@ if (BuildMVMP)
 		"renderer/tr_dlightselect.h"
 		"renderer/tr_motionblur.h"
 		"renderer/tr_renderscale.h"
+		"renderer/tr_capturering.h"
 
 		"renderer/tr_WorldEffects.cpp"
 		"renderer/tr_animation.cpp"
 		"renderer/tr_bsp.cpp"
+		"renderer/tr_capture.cpp"
+		"renderer/tr_capturering.cpp"
 		"renderer/tr_cmds.cpp"
 		"renderer/tr_coverage.cpp"
 		"renderer/tr_curve.cpp"

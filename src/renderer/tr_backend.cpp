@@ -1523,6 +1523,12 @@ const void *RB_ReadPixels( const void *data )
 		R_PostFXWindowSize( &width, &height );
 	}
 
+	// r_captureAsync: into a pixel buffer, read a few frames later
+	if ( cmd->capture >= 0 ) {
+		RB_ReadCapture( cmd->capture, width, height );
+		return (const void *)(cmd + 1);
+	}
+
 	memcount = PAD(width * 3, cmd->padding) * height;
 
 	if ( cmd->bufSize < memcount ) {

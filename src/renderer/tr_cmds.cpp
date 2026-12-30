@@ -98,6 +98,9 @@ void R_IssueRenderCommands( qboolean runPerformanceCounters ) {
 		// let it start on the new batch
 		RB_ExecuteRenderCommands(cmdList->cmds);
 	}
+
+	// captures whose command didn't run won't be read
+	R_CaptureIssued();
 }
 
 
@@ -522,6 +525,9 @@ void RE_SwapBuffers( int *frontEndUsec, int *backEndUsec ) {
 	cmd->commandId = RC_SWAP_BUFFERS;
 	R_IssueRenderCommands( qtrue );
 
+	// screenshots of earlier frames whose pixels are there
+	R_CaptureFrameEnd();
+
 	R_InitNextFrame();
 
 	if ( frontEndUsec ) {
@@ -572,6 +578,7 @@ static int R_ReadFrame( byte *buffer, int bufSize, int padding, GLenum format, q
 	cmd->padding = padding;
 	cmd->format = format;
 	cmd->shown = shown;
+	cmd->capture = -1;
 
 	R_SyncRenderThread();
 	//
@@ -598,13 +605,13 @@ int RE_CaptureFrameRaw( byte *buffer, int bufSize, int padding )
 =============
 R_CaptureAlloc
 
-The capture buffers of this file come from the heap, not from the hunk's temp
+The capture buffers come from the heap, not from the hunk's temp
 memory: with r_renderScale a frame can take more than the hunk has free. And
 more than a 32 bit process can find: then the capture fails with a warning
 rather than the game with a fatal Z_Malloc error.
 =============
 */
-static byte *R_CaptureAlloc( int size, int width, int height )
+byte *R_CaptureAlloc( int size, int width, int height )
 {
 	byte	*buffer = (byte *)Z_TryMalloc( size, TAG_TEMP_WORKSPACE, qfalse );
 
@@ -631,68 +638,37 @@ void R_ShutdownCaptureBuffers( void )
 
 /*
 =============
-R_CaptureJPEG
+RE_CaptureFrameJPEG
 
-The frame, or with shown the window as it shows it, as a JPEG image in
-buffer. Returns the JPEG size; 0 if the frame couldn't be read (no room
-left for the command in the frame's command list, as when a full console
-fills it at a high resolution), -1 without memory for the capture buffer
-(R_CaptureAlloc said so). With video, the capture buffer is kept for the
-next frame.
+Capture current frame buffer as JPEG image. Returns the JPEG size; 0 if the
+frame couldn't be read (no room left for the command in the frame's command
+list, as when a full console fills it at a high resolution), -1 without
+memory for the capture buffer (R_CaptureAlloc said so), which is kept for
+the next frame.
 =============
 */
-static int R_CaptureJPEG( byte *buffer, int bufSize, int quality, qboolean shown, qboolean video )
+int RE_CaptureFrameJPEG( byte *buffer, int bufSize, int quality )
 {
-	int		width = glConfig.vidWidth, height = glConfig.vidHeight;
-	byte	*captureBuffer;
-	int		memcount;
-	int		size = 0;
+	const int	width = glConfig.vidWidth, height = glConfig.vidHeight;
+	const int	memcount = width * height * 3;
 
 	if( !tr.registered ) {
 		return 0;
 	}
 
-	if ( shown ) {
-		R_PostFXWindowSize( &width, &height );
+	if ( videoCaptureSize < memcount ) {
+		R_ShutdownCaptureBuffers();
+		videoCaptureBuffer = R_CaptureAlloc( memcount, width, height );
+		videoCaptureSize = videoCaptureBuffer ? memcount : 0;
 	}
-	memcount = width * height * 3;
-	if ( video ) {
-		if ( videoCaptureSize < memcount ) {
-			R_ShutdownCaptureBuffers();
-			videoCaptureBuffer = R_CaptureAlloc( memcount, width, height );
-			videoCaptureSize = videoCaptureBuffer ? memcount : 0;
-		}
-		captureBuffer = videoCaptureBuffer;
-	} else {
-		captureBuffer = R_CaptureAlloc( memcount, width, height );
-	}
-	if ( !captureBuffer ) {
+	if ( !videoCaptureBuffer ) {
 		return -1;
 	}
 
-	if ( R_ReadFrame( captureBuffer, memcount, 1, GL_RGB, shown ) ) {
-		size = SaveJPGToBuffer(buffer, bufSize,
-			quality, width, height, captureBuffer, 0);
+	if ( !R_ReadFrame( videoCaptureBuffer, memcount, 1, GL_RGB, qfalse ) ) {
+		return 0;
 	}
-
-	if ( !video ) {
-		ri.Free( captureBuffer );
-	}
-
-	return size;
-}
-
-/*
-=============
-RE_CaptureFrameJPEG
-
-Capture current frame buffer as JPEG image. Returns JPEG size, 0 if the
-frame couldn't be read, -1 without memory to capture it.
-=============
-*/
-int RE_CaptureFrameJPEG( byte *buffer, int bufSize, int quality )
-{
-	return R_CaptureJPEG( buffer, bufSize, quality, qfalse, qtrue );
+	return (int)SaveJPGToBuffer( buffer, bufSize, quality, width, height, videoCaptureBuffer, 0 );
 }
 
 /*
@@ -776,108 +752,99 @@ static qboolean R_ScreenshotSize( int *width, int *height )
 
 /*
 =============
-RE_TakeScreenshotJPEG
+R_SaveScreenshot
+
+Encodes and writes a screenshot read from the frame: bottom-up rows without
+padding, BGR, or RGB for JPEG (at quality)
 =============
 */
-void RE_TakeScreenshotJPEG( const char *filename, int quality, qboolean silent )
+void R_SaveScreenshot( screenshotType_t type, const char *name, qboolean silent, int quality,
+	byte *pixels, int width, int height )
 {
-	int		width, height;
-	const qboolean	shown = R_ScreenshotSize( &width, &height );
-	byte	*buffer;
-	int		bufSize;
-	int		size;
+	const int	size = width * height * 3;
+	qboolean	written = qfalse;
 
-	bufSize = width * height * 3;
-	buffer = R_CaptureAlloc(bufSize, width, height);
-	if ( !buffer ) {
-		return;
-	}
+	if ( type == SCREENSHOT_PNG ) {
+		written = R_SavePNG( name, pixels, width, height );
+	} else if ( type == SCREENSHOT_JPEG ) {
+		byte *out = R_CaptureAlloc( size, width, height );
 
-	size = R_CaptureJPEG(buffer, bufSize, quality, shown, qfalse);
-	if ( size <= 0 ) {
-		// without memory, R_CaptureAlloc said so
-		if ( !size ) {
-			ri.Printf( PRINT_WARNING, "couldn't read the frame, %s not written\n", filename );
+		if ( out ) {
+			ri.FS_WriteFile( name, out, (int)SaveJPGToBuffer( out, size, quality, width, height, pixels, 0 ) );
+			ri.Free( out );
+			written = qtrue;
 		}
-		ri.Free(buffer);
-		return;
-	}
-	ri.FS_WriteFile(filename, buffer, size);
+	} else {
+		byte *out = R_CaptureAlloc( size + 18, width, height );
 
-	if ( !silent ) {
-		ri.Printf (PRINT_ALL, "Wrote %s\n", filename);
+		if ( out ) {
+			Com_Memset( out, 0, 18 );
+			out[2] = 2;		// uncompressed type
+			out[12] = width & 255;
+			out[13] = width >> 8;
+			out[14] = height & 255;
+			out[15] = height >> 8;
+			out[16] = 24;	// pixel size
+			Com_Memcpy( out + 18, pixels, size );
+			ri.FS_WriteFile( name, out, size + 18 );
+			ri.Free( out );
+			written = qtrue;
+		}
 	}
 
-	ri.Free(buffer);
+	if ( !written ) {
+		ri.Printf( PRINT_WARNING, "Couldn't write %s\n", name );
+	} else if ( !silent ) {
+		ri.Printf( PRINT_ALL, "Wrote %s\n", name );
+	}
 }
 
 /*
 =============
-RE_TakeScreenshotTGA
-=============
-*/
-/*
-=============
-RE_TakeScreenshotPNG
-=============
-*/
-void RE_TakeScreenshotPNG( const char *filename, qboolean silent )
-{
-	int			width, height;
-	const qboolean	shown = R_ScreenshotSize( &width, &height );
-	const int	bufSize = width * height * 3;
-	byte		*buffer = R_CaptureAlloc(bufSize, width, height);
+R_TakeScreenshot
 
-	if ( !buffer ) {
+screenshot, screenshot_png and screenshot_tga, at the end of the frame
+(RE_SwapBuffers). With r_captureAsync the frame is read in the background
+and the file written a frame or two later (R_CaptureScreenshot); otherwise,
+or when that can't be done, it is read at once.
+=============
+*/
+static void R_TakeScreenshot( screenshotType_t type, const char *name, qboolean silent, int quality )
+{
+	int				width, height;
+	const qboolean	shown = R_ScreenshotSize( &width, &height );
+
+	if ( R_CaptureScreenshot( type, name, silent, quality, width, height, shown ) ) {
 		return;
 	}
-	R_ReadFrame(buffer, bufSize, 1, GL_BGR, shown);
-	if (R_SavePNG(filename, buffer, width, height)) {
-		if (!silent) {
-			ri.Printf(PRINT_ALL, "Wrote %s\n", filename);
-		}
-	} else {
-		ri.Printf(PRINT_WARNING, "Couldn't write %s\n", filename);
-	}
 
-	ri.Free(buffer);
+	const int	size = width * height * 3;
+	byte		*pixels = R_CaptureAlloc( size, width, height );
+
+	if ( !pixels ) {
+		return;
+	}
+	if ( R_ReadFrame( pixels, size, 1, type == SCREENSHOT_JPEG ? GL_RGB : GL_BGR, shown ) ) {
+		R_SaveScreenshot( type, name, silent, quality, pixels, width, height );
+	} else {
+		ri.Printf( PRINT_WARNING, "couldn't read the frame, %s not written\n", name );
+	}
+	ri.Free( pixels );
+}
+
+void RE_TakeScreenshotJPEG( const char *filename, int quality, qboolean silent )
+{
+	R_TakeScreenshot( SCREENSHOT_JPEG, filename, silent, quality );
+}
+
+void RE_TakeScreenshotPNG( const char *filename, qboolean silent )
+{
+	R_TakeScreenshot( SCREENSHOT_PNG, filename, silent, 0 );
 }
 
 void RE_TakeScreenshotTGA( const char *filename, qboolean silent )
 {
-	int		width, height;
-	byte	*buffer;
-	byte	*captureBuffer;
-	int		bufSize;
-	int		captureBufSize;
-	const qboolean	shown = R_ScreenshotSize( &width, &height );
-
-	captureBufSize = width * height * 3;
-	bufSize = captureBufSize + 18;
-
-	buffer = R_CaptureAlloc(bufSize, width, height);
-	if ( !buffer ) {
-		return;
-	}
-
-	Com_Memset (buffer, 0, 18);
-	buffer[2] = 2;		// uncompressed type
-	buffer[12] = width & 255;
-	buffer[13] = width >> 8;
-	buffer[14] = height & 255;
-	buffer[15] = height >> 8;
-	buffer[16] = 24;	// pixel size
-
-	captureBuffer = buffer + 18;
-
-	R_ReadFrame(captureBuffer, captureBufSize, 1, GL_BGR, shown);
-	ri.FS_WriteFile(filename, buffer, bufSize);
-
-	if (!silent) {
-		ri.Printf (PRINT_ALL, "Wrote %s\n", filename);
-	}
-
-	ri.Free(buffer);
+	R_TakeScreenshot( SCREENSHOT_TGA, filename, silent, 0 );
 }
 
 /*

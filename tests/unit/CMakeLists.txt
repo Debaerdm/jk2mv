@@ -207,6 +207,12 @@ add_jk2mv_test(test_r_motionblur
   ${CMAKE_SOURCE_DIR}/src/renderer/tr_motionblur.cpp
 )
 
+# Renderer: order of the frames read back in the background (r_captureAsync)
+add_jk2mv_test(test_r_capturering
+  test_r_capturering.cpp
+  ${CMAKE_SOURCE_DIR}/src/renderer/tr_capturering.cpp
+)
+
 # ==============================================================================
 # Server: snapshot entity ring (uses the real engine header)
 # ==============================================================================

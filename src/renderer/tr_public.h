@@ -147,6 +147,16 @@ typedef struct {
 	// r_renderScale as applied: pixels of the frame (glconfig vidWidth and
 	// vidHeight) per pixel of the window's drawable, 1 when off
 	float	(*GetRenderScale)( void );
+
+	// video capture read back in the background (r_captureAsync): starts
+	// reading the frame being drawn as CaptureFrameRaw (jpegQuality 0, rows
+	// padded to padding) or CaptureFrameJPEG would, or returns qfalse to use
+	// those instead. ReadCapturedFrame gives the frames back in the order
+	// they were drawn, two frames later or all with flush: returns a frame's
+	// size, 0 when none is due, -1 for a frame that couldn't be read.
+	qboolean (*CaptureFrameAsync)( int padding, int jpegQuality );
+	int		(*ReadCapturedFrame)( byte *buffer, int bufSize, qboolean flush );
+	void	(*DiscardCapturedFrames)( void );
 } refexport_t;
 
 //

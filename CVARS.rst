@@ -592,6 +592,20 @@ Client-Side
 
 ..
 
+:Name: r_captureAsync
+:Values: "0", "1"
+:Default: "1"
+:Description:
+   1 reads screenshots and the frames of ``video`` and ``video_mp4`` back in
+   the background (pixel buffer objects, OpenGL 2.1), so the game no longer
+   waits for the graphics card to finish each captured frame: a screenshot
+   file is written a frame or two later, a video frame two video frames
+   later, with the same image. 0 reads them at once, waiting for the
+   graphics card, as before; so does a graphics card without pixel buffer
+   objects. ``gfxinfo`` tells which way is used.
+
+..
+
 :Name: r_environmentMapping
 :Values: "0", "1"
 :Default: "1"

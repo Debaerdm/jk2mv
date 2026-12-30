@@ -1517,6 +1517,31 @@ int			RE_GetGPUTimes( int *glowUsec, int *postUsec );
 extern cvar_t	*r_maxFrameLatency;
 void		R_LimitFrameLatency( void );
 
+// tr_capture.cpp: screenshots and video frames read back in the background
+// (r_captureAsync)
+typedef enum {
+	SCREENSHOT_TGA = 1,		// 0 is a video frame (CAPTURE_VIDEO)
+	SCREENSHOT_PNG,
+	SCREENSHOT_JPEG
+} screenshotType_t;
+extern cvar_t	*r_captureAsync;
+void		R_InitCapture( void );
+void		R_ShutdownCapture( void );
+void		R_CaptureInfo( void );
+qboolean	R_CaptureScreenshot( screenshotType_t type, const char *name, qboolean silent, int quality,
+				int width, int height, qboolean shown );
+void		RB_ReadCapture( int slot, int width, int height );
+void		R_CaptureIssued( void );
+void		R_CaptureFrameEnd( void );
+qboolean	RE_CaptureFrameAsync( int padding, int jpegQuality );
+int			RE_ReadCapturedFrame( byte *buffer, int bufSize, qboolean flush );
+void		RE_DiscardCapturedFrames( void );
+// tr_cmds.cpp: encodes and writes a screenshot from bottom-up rows without
+// padding, BGR (RGB for JPEG)
+void		R_SaveScreenshot( screenshotType_t type, const char *name, qboolean silent, int quality,
+				byte *pixels, int width, int height );
+byte		*R_CaptureAlloc( int size, int width, int height );	// NULL, with a warning, without memory
+
 // tr_shade.cpp: per-pixel dynamic lights (r_dlightMode 1)
 extern cvar_t	*r_dlightMode;
 void		R_InitDlightPrograms( void );
@@ -1950,6 +1975,7 @@ typedef struct {
 	int		padding;
 	GLenum	format;
 	qboolean	shown;	// r_renderScale: the window as shown, not the frame (r_screenshotWindowSize)
+	int		capture;	// r_captureAsync: slot whose pixel buffer gets the frame, -1 for buffer
 } readPixelsCommand_t;
 
 typedef enum {
