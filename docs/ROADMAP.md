@@ -274,6 +274,16 @@ Jamais touchés par un preset : `com_maxfps` (lié à la physique de saut), `sna
 
 **Après la phase 4, à la carte** selon les réactions de la communauté : météo modernisée (FE-13), flares par occlusion queries (FE-12), recherche dans les démos (PX-8, puis PX-20 et PX-22), manettes et gyro avec mise à jour de SDL (PX-15), liens `jk2mv://` (PX-18), particules douces (VQ-12), packs HD (VQ-14).
 
+### Phase 5 : en prendre plein les yeux (cap choisi par le propriétaire le 2026-12-30, avec la 1.05 en parallèle)
+
+On enrichit notre renderer par étapes visibles, toutes en option, au lieu de porter `rd-rend2` d'OpenJK : 62 fichiers (environ 1,9 Mo) liés au Ghoul2 de Jedi Academy, 157 fonctions exportées contre 86 chez nous. Le port perdrait au départ nos ajouts et changerait peu l'image sans nouvelles textures.
+
+1. **Fait : `r_dlightMode 2`**, activé par `ultra` et `movie`. Les sabres éclairent la pièce sur toute leur lame et trois fois plus loin, les personnages sont éclairés par pixel, les surfaces ont du relief et des reflets tirés de leur texture (src/renderer/tr_lightpass.cpp en GLSL 1.20, tr_lightreach.cpp pour les calculs). Coût mesuré sur RTX 4080 en 1080p : 204 à 181 fps dans la plus grosse mêlée.
+2. **Ensuite : les ombres portées des sabres**, qui régleront aussi la lumière visible derrière un mur fin.
+3. Puis le relief sous l'éclairage fixe, les reflets des sols, et un script local qui agrandit les textures (le dépôt est public : le script, jamais les textures).
+
+Essayé sur un prototype : l'ombrage des recoins (SSAO) ne se voit presque pas, le relief sous l'éclairage fixe reste discret.
+
 ### Piste 1.05 (à part, au choix du serveur)
 Un protocole 17 négocié, aux limites relevées (64 joueurs, plus d'entités, de modèles et de sons). Il demande un fork de mvsdk et laisse les 1.02-1.04 intactes. La conception et les étapes sont dans [PROTOCOL-1.05.md](PROTOCOL-1.05.md).
 - **Décisions du propriétaire** (§7) : on relève toutes les limites, un serveur 1.05 refuse les clients 1.02-1.04, et le gameplay du mode 1.05 peut changer (liste à arrêter avant l'étape 3).
@@ -383,7 +393,7 @@ Avant tout code (toi, un week-end) : BM-3 et BM-4, décrits au §5.
 ## 8. Idées écartées et pourquoi
 
 - **Thread de rendu (RB-13)** : XL, risque de courses avec Ghoul2 et les requêtes cgame. ioq3 a abandonné le SMP. Mieux vaut le threading des pilotes (glthread) une fois RB-5 fait.
-- **Matériaux type rend2 dans le renderer GL1 (VQ-17)** : il n'y a ni normal maps ni deluxemaps dans JK2. Si un jour c'est voulu, porter rd-rend2 d'OpenJK comme renderer séparé.
+- **Matériaux type rend2 dans le renderer GL1 (VQ-17)** : il n'y a ni normal maps ni deluxemaps dans JK2. Le port de rd-rend2 a été étudié et écarté, voir la phase 5.
 - **FOV Hor+ côté moteur (PX-3)** : le FOV appartient au cgame, avec un risque d'avantage compétitif. MVSDK a déjà `cg_fovAspectAdjust`.
 - **Relever `MAX_CLIENTS`, `MAX_GENTITIES` ou la limite de 256 entités par snapshot** : c'est du protocole ou de l'ABI des VM, donc interdit par la contrainte de compatibilité.
 - **Paralléliser la simulation du jeu** : syscalls VM synchrones et CM global. Seule la phase snapshots (SV-8) est parallélisable, et son gain reste inconnu tant que BM-7 n'a pas mesuré.
