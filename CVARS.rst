@@ -1266,5 +1266,12 @@ Other Changes
   ``disconnect`` messages per second per address, after 10 at once, instead
   of one per packet, so it can no longer bounce a flood of packets with a
   spoofed source at someone.
+* On Windows 11, the dedicated server keeps the 1 ms timer resolution it
+  asks for when none of its windows can be seen (a hidden or minimized
+  console, a service). Windows used to ignore it there, and the server
+  slept in steps of 15.6 ms: each frame of a 40 Hz server could start up
+  to 15 ms late, and at ``sv_fps 125`` without players, 790 of the 1086
+  frames of 15 s were catch-up frames (two game frames at once), against 1
+  or 2 now.
 * cl_avidemo replaced by cl_aviFrameRate
 * cl_conspeed renamed to con_speed

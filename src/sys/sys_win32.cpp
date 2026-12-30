@@ -446,6 +446,43 @@ ITaskbarList3 *win_taskbar;
 // MAX_SEARCH_PATHS limit.
 #define MAX_OPEN_FILES	4096
 
+#ifdef DEDICATED
+/*
+==================
+Sys_KeepTimerResolution
+
+Windows 11 ignores the timer resolution a process asks for while none of
+its windows can be seen (a hidden or minimized console, a service), and the
+server then sleeps in steps of 15.6 ms: the frames of a 40 Hz server start
+up to 15 ms late, and a 125 Hz server falls behind even without players. A
+server is meant to run unseen, so it asks to keep the resolution
+(PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION). Earlier versions of
+Windows refuse the call or don't have it, and keep the resolution anyway.
+==================
+*/
+static void Sys_KeepTimerResolution(void) {
+	struct powerThrottlingState_t {		// PROCESS_POWER_THROTTLING_STATE
+		ULONG	Version;
+		ULONG	ControlMask;
+		ULONG	StateMask;
+	};
+	typedef BOOL (WINAPI *setProcessInformation_t)(HANDLE, int, LPVOID, DWORD);
+
+	HMODULE kernel32 = GetModuleHandleA("kernel32.dll");
+	setProcessInformation_t setProcessInformation =
+		kernel32 ? (setProcessInformation_t)GetProcAddress(kernel32, "SetProcessInformation") : NULL;
+	powerThrottlingState_t state;
+
+	if (!setProcessInformation) {
+		return;		// before Windows 8
+	}
+	state.Version = 1;			// PROCESS_POWER_THROTTLING_CURRENT_VERSION
+	state.ControlMask = 0x4;	// PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+	state.StateMask = 0;		// not throttled: the requests are honored
+	setProcessInformation(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &state, sizeof(state));
+}
+#endif
+
 void Sys_PlatformInit(int argc, char *argv[]) {
 	TIMECAPS ptc;
 	if (timeGetDevCaps(&ptc, sizeof(ptc)) == MMSYSERR_NOERROR)
@@ -459,6 +496,9 @@ void Sys_PlatformInit(int argc, char *argv[]) {
 		}
 
 		timeBeginPeriod(timerResolution);
+#ifdef DEDICATED
+		Sys_KeepTimerResolution();
+#endif
 	} else {
 		timerResolution = 0;
 	}
