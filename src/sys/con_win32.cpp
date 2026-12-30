@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <Windows.h>
 
 #define QCONSOLE_HISTORY 32
+#define CON_POLL_MSEC 10	// how often to look for console input
 
 static WORD qconsole_attrib;
 static WORD qconsole_backgroundAttrib;
@@ -406,33 +407,34 @@ CON_Input
 char *CON_Input( void )
 {
 	INPUT_RECORD buff[ MAX_EDIT_LINE ];
-	DWORD count = 0, events = 0;
+	DWORD count = 0;
 	WORD key = 0;
 	DWORD i;
-	int newlinepos = -1;
+	bool newline = false;
 
-	if( !GetNumberOfConsoleInputEvents( qconsole_hin, &events ) )
+	// Each question to the console is a round trip to the process that hosts
+	// it, tens of microseconds, and Com_Milliseconds comes here at every call:
+	// the sound code alone calls it dozens of times per client frame. Ask
+	// again a little later when there was nothing.
+	static unsigned	lastEmpty = 0;
+	const unsigned	now = Sys_Milliseconds();
+
+	if( now - lastEmpty < CON_POLL_MSEC )
 		return NULL;
 
-	if( events < 1 )
+	// Only look at the events here. What the loop goes through is taken out
+	// after it, and nothing else: more keys may come in the meantime, and the
+	// lines after the first one of a paste are for the next calls.
+	if( !PeekConsoleInputA( qconsole_hin, buff, MAX_EDIT_LINE, &count ) || count < 1 )
+	{
+		lastEmpty = now;
 		return NULL;
+	}
 
 	// disable hibernation for ten seconds to workaround console input lagg
 	svs.hibernation.disableUntil = svs.time + 10000;
 
-	// if we have overflowed, start dropping oldest input events
-	if( events >= MAX_EDIT_LINE )
-	{
-		ReadConsoleInputA( qconsole_hin, buff, 1, &events );
-		return NULL;
-	}
-
-	if (!ReadConsoleInputA(qconsole_hin, buff, events, &count))
-		return NULL;
-
-	FlushConsoleInputBuffer( qconsole_hin );
-
-	for( i = 0; i < count; i++ )
+	for( i = 0; i < count && !newline; i++ )
 	{
 		if( buff[ i ].EventType != KEY_EVENT )
 			continue;
@@ -445,7 +447,7 @@ char *CON_Input( void )
 		switch ( key )
 		{
 			case VK_RETURN:
-				newlinepos = i;
+				newline = true;
 				qconsole_cursor = 0;
 				break;
 
@@ -502,10 +504,10 @@ char *CON_Input( void )
 
 		if ( keyHandled )
 		{
-			break;
+			continue;
 		}
 
-		if( qconsole_linelen < sizeof( qconsole_line ) - 1 )
+		if( key == VK_BACK || qconsole_linelen < sizeof( qconsole_line ) - 1 )
 		{
 			char c = buff[ i ].Event.KeyEvent.uChar.AsciiChar;
 
@@ -543,7 +545,9 @@ char *CON_Input( void )
 		}
 	}
 
-	if( newlinepos < 0) {
+	ReadConsoleInputA( qconsole_hin, buff, i, &count );
+
+	if( !newline ) {
 		CON_Show();
 		return NULL;
 	}
