@@ -553,6 +553,7 @@ void RE_RenderScene( const refdef_t *fd ) {
 		 r_vertexLight->integer == 1 ) {
 		tr.refdef.num_dlights = 0;
 	}
+	R_SetupLightPass( &tr.refdef );
 
 	// a single frame may have multiple scenes draw inside it --
 	// a 3D game view, 3D status bar renderings, 3D menus, etc.

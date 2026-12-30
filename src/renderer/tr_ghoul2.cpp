@@ -189,9 +189,7 @@ frame.
 R_ACullModel
 =============
 */
-static int R_GCullModel( trRefEntity_t *ent ) {
-
-	// scale the radius if need be
+static float R_GLargestScale( const trRefEntity_t *ent ) {
 	float largestScale = ent->e.modelScale[0];
 
 	if (ent->e.modelScale[1] > largestScale)
@@ -206,6 +204,13 @@ static int R_GCullModel( trRefEntity_t *ent ) {
 	{
 		largestScale = 1;
 	}
+	return largestScale;
+}
+
+static int R_GCullModel( trRefEntity_t *ent ) {
+
+	// scale the radius if need be
+	const float largestScale = R_GLargestScale( ent );
 
 	// cull bounding sphere
   	switch ( R_CullLocalPointAndRadius( NULL,  ent->e.radius * largestScale) )
@@ -2134,6 +2139,12 @@ void R_AddGhoulSurfaces( trRefEntity_t *ent ) {
 
 	modelList = G2_ModelListAlloc(ghoul2, modelListStack);
 #ifndef DEDICATED
+	if ( tr.refdef.lightPass )
+	{
+		// some effects leave the radius of their models at 0
+		R_LightPassModel( ent, MAX( ent->e.radius, 64.0f ) * R_GLargestScale( ent ) );
+	}
+
 	// set up lighting now that we know we aren't culled
 	if ( !personalModel || r_shadows->integer > 1 )
 	{
@@ -2575,6 +2586,7 @@ void RB_SurfaceGhoul( CRenderableSurface *surf ) {
 
 	// first up, sanity check our numbers
 	RB_CHECKOVERFLOW( surface->numVerts, surface->numTriangles * 3 );
+	tess.dlightBits |= backEnd.currentEntity->dlightBits;
 
 	// now copy the right number of verts to the temporary area for verts for this shader
 	const int baseVertex = tess.numVertexes;

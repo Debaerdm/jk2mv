@@ -1618,6 +1618,7 @@ LINES_INSERT 2255 [
 			{
 				@MENUS0_OFF             0
 				@MENUS0_ON              1
+				@MV_FULL_ROOM           2
 			}
 			cvarTest                "r_dynamiclight"
 			disableCvar             { "0" }

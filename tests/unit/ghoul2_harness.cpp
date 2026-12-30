@@ -15,6 +15,7 @@
 
 trGlobals_t			tr;
 shaderCommands_t	tess;
+backEndState_t		backEnd;
 refimport_t			ri;
 hitMatReg_t			hitMatReg[MAX_HITMAT_ENTRIES];
 
@@ -135,6 +136,10 @@ int R_CullLocalPointAndRadius( vec3_t origin, float radius ) {
 
 float ProjectRadius( float r, vec3_t location ) {
 	return g2t::projectedRadius;
+}
+
+// only with r_dlightMode 2, which the harness never sets
+void R_LightPassModel( trRefEntity_t *ent, float radius ) {
 }
 
 void R_SetupEntityLighting( const trRefdef_t *refdef, trRefEntity_t *ent ) {
@@ -429,6 +434,8 @@ void Init( void ) {
 	tessOverflows = 0;
 	tess.numVertexes = 0;
 	tess.numIndexes = 0;
+	static trRefEntity_t drawnEntity;		// without lights
+	backEnd.currentEntity = &drawnEntity;
 	memset( &tr.refdef, 0, sizeof( tr.refdef ) );
 	tr.refdef.rdflags = RDF_NOWORLDMODEL;	// no fog volumes to look up
 }

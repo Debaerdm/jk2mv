@@ -1412,6 +1412,7 @@ void R_Init( void ) {
 	R_InitSkins();
 	R_InitFonts();
 	R_InitDlightPrograms();
+	R_InitLightPass();
 	R_InitPostFX();
 	R_InitGPUTimers();
 	R_InitCapture();
@@ -1460,6 +1461,7 @@ void RE_Shutdown( qboolean destroyWindow ) {
 	R_ShutdownCapture();
 	R_ShutdownPostFX();
 	R_ShutdownDlightPrograms();
+	R_ShutdownLightPass();
 	R_ShutdownCaptureBuffers();
 	R_ShutdownGPUTimers();
 

@@ -90,6 +90,7 @@ DLIGHT_RUNS = {
     'nodlight': (['+testscene', 'ci_box', '200', '0', '96', '0', '0'], []),
     'dlight_classic': (DLIGHT_SCENE, ['+set', 'r_dlightMode', '0']),
     'dlight_pixel': (DLIGHT_SCENE, ['+set', 'r_dlightMode', '1']),
+    'dlight_room': (DLIGHT_SCENE, ['+set', 'r_dlightMode', '2']),
     # the light in front comes after 40 lights behind the camera
     'crowd_classic': (DLIGHT_SCENE[:-1] + ['dlights'], ['+set', 'r_dlightPriority', '0']),
     'crowd': (DLIGHT_SCENE[:-1] + ['dlights'], ['+set', 'r_dlightPriority', '1']),
@@ -503,6 +504,12 @@ def main():
             check(gain(name, FLOOR_UNDER_LIGHT) >= 30, '%s does not light the floor' % name)
         check(gain('dlight_classic', WALL_ABOVE_LIGHT) >= 10, 'the classic light no longer smears (test scene changed?)')
         check(gain('dlight_pixel', WALL_ABOVE_LIGHT) <= 2, 'the per-pixel light reaches past its radius')
+        print('  room light: wall +%d, above +%d, floor +%d' % tuple(
+            gain('dlight_room', at) for at in (WALL_AT_LIGHT, WALL_ABOVE_LIGHT, FLOOR_UNDER_LIGHT)))
+        check(gain('dlight_room', WALL_AT_LIGHT) >= 10, 'r_dlightMode 2 does not light the wall')
+        check(gain('dlight_room', FLOOR_UNDER_LIGHT) >= 10, 'r_dlightMode 2 does not light the floor')
+        check(gain('dlight_room', WALL_ABOVE_LIGHT) > gain('dlight_pixel', WALL_ABOVE_LIGHT) + 2,
+              'r_dlightMode 2 reaches no farther than the per-pixel light')
         print('41st dynamic light, blue gain on the wall: first come first served %.1f, by priority %.1f'
               % (gain('crowd_classic', WALL_AT_LIGHT), gain('crowd', WALL_AT_LIGHT)))
         check(gain('crowd_classic', WALL_AT_LIGHT) <= 1, 'the classic limit kept the 41st light (test no longer meaningful)')

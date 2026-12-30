@@ -256,11 +256,148 @@ static int R_DlightSurface( msurface_t *surf, int dlightBits ) {
 
 
 /*
+=============================================================
+
+	LIGHTS OF r_dlightMode 2 (tr_lightpass.cpp)
+
+=============================================================
+*/
+
+static mnode_t *R_PointInLeaf( const vec3_t p );
+static const byte *R_ClusterPVS( int cluster );
+
+/*
+==================
+R_LightPassCluster
+
+Where the light is, -1 when that is in a wall: a blade goes through them, so
+its start is tried too
+==================
+*/
+int R_LightPassCluster( const dlight_t *dl ) {
+	const int cluster = R_PointInLeaf( dl->origin )->cluster;
+
+	return cluster >= 0 ? cluster : R_PointInLeaf( dl->shape.start )->cluster;
+}
+
+// Without shadows, a light also shines through walls. This keeps it out of
+// the rooms that nothing around the light can be seen from.
+static bool R_LightSeesLeaf( const dlight_t *dl, const mnode_t *leaf ) {
+	if ( dl->cluster < 0 || leaf->cluster < 0 || leaf->cluster >= tr.world->numClusters ) {
+		return true;
+	}
+	return ( R_ClusterPVS( dl->cluster )[leaf->cluster >> 3] & ( 1 << ( leaf->cluster & 7 ) ) ) != 0;
+}
+
+static int R_LightPassLeaf( const mnode_t *leaf ) {
+	const vec3_t	*bounds = tr.refdef.lightBounds;
+	int				bits = 0;
+
+	for ( int i = 0; i < 3; i++ ) {
+		if ( leaf->maxs[i] < bounds[0][i] || leaf->mins[i] > bounds[1][i] ) {
+			return 0;
+		}
+	}
+	for ( int i = 0; i < tr.refdef.num_dlights; i++ ) {
+		const dlight_t *dl = &tr.refdef.dlights[i];
+
+		if ( R_LightTouchesBox( &dl->shape, leaf->mins, leaf->maxs ) && R_LightSeesLeaf( dl, leaf ) ) {
+			bits |= 1U << i;
+		}
+	}
+	return bits;
+}
+
+/*
+==================
+R_LightPassSurface
+
+Adds the lights of a leaf that touch the surface to those of the other
+leaves it is in. They don't depend on the view: the mirror views of a scene,
+which draw with the bits of its last view, get the same ones. Returns all
+the lights of the surface.
+==================
+*/
+static int R_LightPassSurface( msurface_t *surf, int leafBits ) {
+	const vec3_t	*bounds;
+	const cplane_t	*plane = NULL;
+	int				*bits;
+
+	switch ( *surf->data ) {
+	case SF_FACE: {
+		srfSurfaceFace_t *face = (srfSurfaceFace_t *)surf->data;
+
+		bits = &face->dlightBits[tr.smpFrame];
+		bounds = face->bounds;
+		plane = surf->shader->cullType == CT_FRONT_SIDED ? &face->plane : NULL;
+		break;
+	}
+	case SF_GRID:
+		bits = &( (srfGridMesh_t *)surf->data )->dlightBits[tr.smpFrame];
+		bounds = ( (srfGridMesh_t *)surf->data )->meshBounds;
+		break;
+	case SF_TRIANGLES:
+		bits = &( (srfTriangles_t *)surf->data )->dlightBits[tr.smpFrame];
+		bounds = ( (srfTriangles_t *)surf->data )->bounds;
+		break;
+	default:
+		return 0;
+	}
+
+	if ( surf->lightScene != tr.sceneCount ) {
+		surf->lightScene = tr.sceneCount;
+		*bits = 0;
+	}
+	leafBits &= ~*bits;
+	for ( int i = 0; leafBits && i < tr.refdef.num_dlights; i++ ) {
+		const lightShape_t *shape = &tr.refdef.dlights[i].shape;
+
+		if ( ( leafBits & ( 1U << i ) ) && R_LightTouchesBox( shape, bounds[0], bounds[1] ) &&
+			!( plane && R_LightBehindPlane( shape, plane->normal, plane->dist ) ) ) {
+			*bits |= 1U << i;
+		}
+	}
+	return *bits;
+}
+
+/*
+==================
+R_LightPassModel
+
+The lights of a model within radius of its origin
+==================
+*/
+void R_LightPassModel( trRefEntity_t *ent, float radius ) {
+	const mnode_t *leaf = NULL;
+
+	ent->dlightBits = 0;
+	for ( int i = 0; i < tr.refdef.num_dlights; i++ ) {
+		const dlight_t *dl = &tr.refdef.dlights[i];
+
+		if ( !R_LightTouchesSphere( &dl->shape, ent->e.origin, radius ) ) {
+			continue;
+		}
+		if ( !leaf ) {
+			leaf = R_PointInLeaf( ent->e.origin );
+		}
+		if ( R_LightSeesLeaf( dl, leaf ) ) {
+			ent->dlightBits |= 1U << i;
+		}
+	}
+}
+
+/*
 ======================
 R_AddWorldSurface
 ======================
 */
 static void R_AddWorldSurface( msurface_t *surf, int dlightBits ) {
+	// another leaf of a surface already in this view may bring other
+	// lights. A brush model has its own already (R_DlightBmodel).
+	if ( tr.refdef.lightPass && tr.currentEntityNum == REFENTITYNUM_WORLD ) {
+		dlightBits = R_LightPassSurface( surf, dlightBits );
+	}
+
 	if ( surf->viewCount == tr.viewCount ) {
 		return;		// already in this view
 	}
@@ -274,7 +411,9 @@ static void R_AddWorldSurface( msurface_t *surf, int dlightBits ) {
 	}
 
 	// check for dlighting
-	if ( dlightBits ) {
+	if ( tr.refdef.lightPass ) {
+		dlightBits = ( dlightBits != 0 );
+	} else if ( dlightBits ) {
 		dlightBits = R_DlightSurface( surf, dlightBits );
 		dlightBits = ( dlightBits != 0 );
 	}
@@ -563,6 +702,10 @@ static void R_RecursiveWorldNode( mnode_t *node, int planeBits, unsigned int dli
 			tr.viewParms.visBounds[1][2] = node->maxs[2];
 		}
 
+		if ( tr.refdef.lightPass ) {
+			dlightBits = R_LightPassLeaf( node );
+		}
+
 		// add the individual surfaces
 		mark = node->firstmarksurface;
 		c = node->nummarksurfaces;
@@ -751,7 +894,9 @@ void R_AddWorldSurfaces (void) {
 	// perform frustum culling and add all the potentially visible surfaces.
 	// MAX_DLIGHTS lights need the full mask: 1U << 32 is undefined and gives
 	// 0 on x86, which switched off all world dynamic lighting
-	if ( tr.refdef.num_dlights >= MAX_DLIGHTS ) {
+	if ( tr.refdef.lightPass ) {
+		dlightBits = 0;		// each leaf finds its own (R_LightPassLeaf)
+	} else if ( tr.refdef.num_dlights >= MAX_DLIGHTS ) {
 		tr.refdef.num_dlights = MAX_DLIGHTS;
 		dlightBits = -1;
 	} else {

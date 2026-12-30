@@ -79,6 +79,16 @@ void R_DlightBmodel( bmodel_t *bmodel ) {
 	for ( i=0 ; i<tr.refdef.num_dlights ; i++ ) {
 		dl = &tr.refdef.dlights[i];
 
+		if ( tr.refdef.lightPass ) {
+			lightShape_t shape;
+
+			R_LocalLightShape( &dl->shape, tr.ori.origin, tr.ori.axis, &shape );
+			if ( R_LightTouchesBox( &shape, bmodel->bounds[0], bmodel->bounds[1] ) ) {
+				mask |= 1U << i;
+			}
+			continue;
+		}
+
 		// see if the point is close enough to the bounds to matter
 		for ( j = 0 ; j < 3 ; j++ ) {
 			if ( dl->transformed[j] - bmodel->bounds[1][j] > dl->radius ) {
@@ -515,7 +525,8 @@ void R_SetupEntityLighting( const trRefdef_t *refdef, trRefEntity_t *ent ) {
 	d = VectorLength( ent->directedLight );
 	VectorScale( ent->lightDir, d, lightDir );
 
-	for ( i = 0 ; i < refdef->num_dlights ; i++ ) {
+	// r_dlightMode 2 adds them per pixel (R_LightPassModel)
+	for ( i = 0 ; i < refdef->num_dlights && !refdef->lightPass ; i++ ) {
 		dl = &refdef->dlights[i];
 		VectorSubtract( dl->origin, lightOrigin, dir );
 		d = VectorNormalize( dir );

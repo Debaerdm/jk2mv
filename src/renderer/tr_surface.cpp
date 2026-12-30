@@ -308,6 +308,11 @@ void RB_SurfaceTriangles( srfTriangles_t *srf ) {
 
 	RB_CHECKOVERFLOW( srf->numVerts, srf->numIndexes );
 
+	// the check may have started a new batch, which the classic lights skip
+	if ( backEnd.refdef.lightPass ) {
+		tess.dlightBits |= dlightBits;
+	}
+
 	for ( i = 0 ; i < srf->numIndexes ; i += 3 ) {
 		tess.indexes[ tess.numIndexes + i + 0 ] = tess.numVertexes + srf->indexes[ i + 0 ];
 		tess.indexes[ tess.numIndexes + i + 1 ] = tess.numVertexes + srf->indexes[ i + 1 ];
@@ -1250,6 +1255,7 @@ void RB_SurfaceMesh(md3Surface_t *surface) {
 	}
 
 	RB_CHECKOVERFLOW( surface->numVerts, surface->numTriangles*3 );
+	tess.dlightBits |= backEnd.currentEntity->dlightBits;
 
 	LerpMeshVertexes (surface, backlerp);
 
@@ -1442,6 +1448,9 @@ void RB_SurfaceGrid( srfGridMesh_t *cv ) {
 			if ( vrows < 2 || irows < 1 ) {
 				RB_EndSurface();
 				RB_BeginSurface(tess.shader, tess.fogNum );
+				if ( backEnd.refdef.lightPass ) {
+					tess.dlightBits |= dlightBits;
+				}
 			} else {
 				break;
 			}

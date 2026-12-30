@@ -191,6 +191,12 @@ add_jk2mv_test(test_tr_dlightselect
   ${CMAKE_SOURCE_DIR}/src/renderer/tr_dlightselect.cpp
 )
 
+# the reach of the lights of r_dlightMode 2
+add_jk2mv_test(test_tr_lightreach
+  test_tr_lightreach.cpp
+  ${CMAKE_SOURCE_DIR}/src/renderer/tr_lightreach.cpp
+)
+
 # ==============================================================================
 # Renderer: render size of r_renderScale (links the real engine source)
 # ==============================================================================

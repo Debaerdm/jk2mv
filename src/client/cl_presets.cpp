@@ -68,6 +68,7 @@ static const presetCvar_t presetEnhancedCvars[] = {
 // bloom and stay colored instead of clipping to white
 static const presetCvar_t presetUltraCvars[] = {
 	{ "r_ext_multisample", "8" },
+	{ "r_dlightMode", "2" },						// sabers light up the room around them
 	{ "cl_autolodscale", "0" },						// full model detail with many players
 	{ "r_fbo", "1" },
 	{ "r_hdr", "1" },
@@ -87,6 +88,7 @@ static const presetCvar_t presetMovieCvars[] = {
 	{ "cl_aviFrameRate", "60" },
 	{ "cl_aviMotionJpegQuality", "95" },
 	{ "cl_aviMotionBlur", "4" },					// 4 frames blended per video frame
+	{ "r_dlightMode", "2" },						// sabers light up the room around them
 	{ "r_fbo", "1" },
 	{ "r_hdr", "1" },
 	{ "r_bloom", "1" },
@@ -99,9 +101,9 @@ static const preset_t presetEnhanced = { "enhanced", "anisotropic 16x, MSAA 4x, 
 static const preset_t presets[] = {
 	{ "classic", "the original look (every preset cvar at its default)", NULL, NULL },
 	presetEnhanced,
-	{ "ultra", "enhanced with MSAA 8x, HDR, bloom and full model detail (CPU heavy in big fights)", &presetEnhanced, presetUltraCvars },
+	{ "ultra", "enhanced with MSAA 8x, HDR, bloom, sabers that light up the room and full model detail (CPU heavy in big fights)", &presetEnhanced, presetUltraCvars },
 	{ "competitive", "the original look without glow and vsync, lowest input lag, nearby lights first in big fights", NULL, presetCompetitiveCvars },
-	{ "movie", "enhanced with HDR, bloom, motion blur, 60 fps video capture", &presetEnhanced, presetMovieCvars },
+	{ "movie", "enhanced with HDR, bloom, sabers that light up the room, motion blur, 60 fps video capture", &presetEnhanced, presetMovieCvars },
 };
 
 static const char * const presetNames[] = { "classic", "enhanced", "ultra", "competitive", "movie" };

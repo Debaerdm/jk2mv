@@ -4,6 +4,7 @@
 #include "../qcommon/qcommon.h"
 #include "../qcommon/qfiles.h"
 #include "tr_public.h"
+#include "tr_lightreach.h"
 
 #ifndef DEDICATED
 #include "qgl.h"
@@ -57,6 +58,10 @@ typedef struct dlight_s {
 	vec3_t			mTransDirection;
 	vec3_t			mTransBasis2;
 	vec3_t			mTransBasis3;
+
+	// r_dlightMode 2, set when the scene is drawn with it (R_SetupLightPass)
+	lightShape_t	shape;
+	int				cluster;			// where it is, -1 when in a wall
 } dlight_t;
 
 
@@ -75,6 +80,7 @@ typedef struct {
 	float		axisLength;		// compensate for non-normalized axis
 
 	qboolean	needDlights;	// true for bmodels that touch a dlight
+	int			dlightBits;		// r_dlightMode 2: the lights of a model
 	qboolean	lightingCalculated;
 	vec3_t		lightDir;		// normalized direction towards light
 	vec3_t		ambientLight;	// color normalized to 0-255
@@ -559,6 +565,8 @@ typedef struct {
 
 	int			num_dlights;
 	struct dlight_s	*dlights;
+	qboolean	lightPass;			// drawn by RB_LightPass (r_dlightMode 2)
+	vec3_t		lightBounds[2];		// then, of everything within reach of a light
 
 	int			numPolys;
 	struct srfPoly_s	*polys;
@@ -723,6 +731,7 @@ typedef struct {
 
 	// dynamic lighting information
 	int			dlightBits[SMP_FRAMES];
+	vec3_t		bounds[2];
 
 	// triangle definitions (no normals at points)
 	int			numPoints;
@@ -775,6 +784,7 @@ BRUSH MODELS
 
 typedef struct msurface_s {
 	int					viewCount;		// if == tr.viewCount, already added
+	int					lightScene;		// if == tr.sceneCount, dlightBits are of this scene (r_dlightMode 2)
 	struct shader_s		*shader;
 	int					fogIndex;
 
@@ -1554,6 +1564,19 @@ byte		*R_CaptureAlloc( int size, int width, int height );	// NULL, with a warnin
 extern cvar_t	*r_dlightMode;
 void		R_InitDlightPrograms( void );
 void		R_ShutdownDlightPrograms( void );
+
+// tr_lightpass.cpp: lights that light the room (r_dlightMode 2)
+extern cvar_t	*r_dlightReach;
+extern cvar_t	*r_dlightIntensity;
+extern cvar_t	*r_dlightRelief;
+void		R_InitLightPass( void );
+void		R_ShutdownLightPass( void );
+void		R_UpdateLightPass( void );
+void		R_SetupLightPass( trRefdef_t *refdef );
+void		RB_LightPass( const image_t *image, const vec2_t *texCoords );
+// tr_world.cpp
+int			R_LightPassCluster( const dlight_t *dl );
+void		R_LightPassModel( trRefEntity_t *ent, float radius );
 void		R_ShutdownCaptureBuffers( void );
 
 void		R_InitPostFX( void );
@@ -1686,6 +1709,7 @@ extern	color4ub_t	styleColors[MAX_LIGHT_STYLES];
 
 void RB_BeginSurface(shader_t *shader, int fogNum );
 void RB_EndSurface(void);
+void R_DrawElements( int numIndexes, const glIndex_t *indexes );
 void RB_CheckOverflow( int verts, int indexes );
 #define RB_CHECKOVERFLOW(v,i) if (tess.numVertexes + (v) >= SHADER_MAX_VERTEXES || tess.numIndexes + (i) >= SHADER_MAX_INDEXES ) {RB_CheckOverflow(v,i);}
 

@@ -1,7 +1,7 @@
 VERSION 1
 ID 128
 REFERENCE MV
-COUNT 106
+COUNT 107
 INDEX 0
 {
    REFERENCE GAME_VERSION
@@ -833,11 +833,11 @@ INDEX 91
 INDEX 92
 {
    REFERENCE PER_PIXEL_LIGHTS_INFO
-   TEXT_LANGUAGE1 "Round, smooth dynamic lights instead of the classic ones."
-   TEXT_LANGUAGE2 "Lumières dynamiques rondes et lisses au lieu des classiques."
-   TEXT_LANGUAGE3 "Runde, weiche dynamische Lichter statt der klassischen."
-   TEXT_LANGUAGE6 "Round, smooth dynamic lights instead of the classic ones."
-   TEXT_LANGUAGE8 "Luces dinámicas redondas y suaves en lugar de las clásicas."
+   TEXT_LANGUAGE1 "Full Room: sabers light the walls, the floor and players."
+   TEXT_LANGUAGE2 "Toute la pièce : les sabres éclairent murs, sol et joueurs."
+   TEXT_LANGUAGE3 "Ganzer Raum: Säbel beleuchten Wände, Boden und Spieler."
+   TEXT_LANGUAGE6 "Full Room: sabers light the walls, the floor and players."
+   TEXT_LANGUAGE8 "Toda la sala: los sables iluminan paredes, suelo y jugadores."
 }
 INDEX 93
 {
@@ -955,4 +955,13 @@ INDEX 105
    TEXT_LANGUAGE3 "Säbel und schnelle Bewegungen ziehen eine kurze Spur."
    TEXT_LANGUAGE6 "Sabers and fast moves leave a short trail."
    TEXT_LANGUAGE8 "Sables y movimientos rápidos dejan una estela breve."
+}
+INDEX 106
+{
+   REFERENCE FULL_ROOM
+   TEXT_LANGUAGE1 "Full Room"
+   TEXT_LANGUAGE2 "Toute la pièce"
+   TEXT_LANGUAGE3 "Ganzer Raum"
+   TEXT_LANGUAGE6 "Full Room"
+   TEXT_LANGUAGE8 "Toda la sala"
 }

@@ -148,7 +148,7 @@ instead of using the single glDrawElements call that may be inefficient
 without compiled vertex arrays.
 ==================
 */
-static void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
+void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
 	int		primitives;
 
 	primitives = r_primitives->integer;
@@ -785,6 +785,58 @@ static void PerPixelDlights( void ) {
 	qglDisable( GL_VERTEX_PROGRAM_ARB );
 }
 
+static void ComputeTexCoords( shaderStage_t *pStage );
+
+/*
+===================
+LightPassTexture
+
+r_dlightMode 2: the texture of the surface under its lightmap, effects and
+details, bound with its coordinates in tess.svars. A layer blended over
+another (terrain, the tint of a mirror) only counts when there is nothing
+opaque and nothing that filters. NULL when there is none, as for a surface
+that only reflects its surroundings.
+===================
+*/
+static const image_t *LightPassTexture( const vec2_t **texCoords ) {
+	shaderStage_t	*best = NULL;
+	int				bestBundle = 0;
+
+	for ( int i = 0; i < MAX_SHADER_STAGES && tess.xstages[i]; i++ ) {
+		shaderStage_t	*stage = tess.xstages[i];
+		const unsigned	blend = stage->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS );
+		const bool		base = !blend || blend == ( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO ) ||
+			blend == ( GLS_SRCBLEND_ZERO | GLS_DSTBLEND_SRC_COLOR ) ||
+			blend == ( GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_SRC_COLOR );
+
+		if ( stage->glow || stage->isDetail || stage->ss.surfaceSpriteType ||
+			( stage->stateBits & GLS_DSTBLEND_BITS ) == GLS_DSTBLEND_ONE || ( best && !base ) ) {
+			continue;
+		}
+		for ( int b = 0; b < NUM_TEXTURE_BUNDLES; b++ ) {
+			const textureBundle_t *bundle = &stage->bundle[b];
+
+			if ( bundle->image[0] && !bundle->isLightmap && !bundle->vertexLightmap && !bundle->isVideoMap &&
+				bundle->tcGen == TCGEN_TEXTURE && bundle->image[0] != tr.whiteImage ) {
+				best = stage;
+				bestBundle = b;
+				break;
+			}
+		}
+		if ( best == stage && base ) {
+			break;
+		}
+	}
+	if ( !best ) {
+		*texCoords = tess.svars.texcoords[0];
+		return NULL;
+	}
+	ComputeTexCoords( best );
+	R_BindAnimatedImage( &best->bundle[bestBundle] );
+	*texCoords = tess.svars.texcoords[bestBundle];
+	return best->bundle[bestBundle].image[0];
+}
+
 /*
 ===================
 ProjectDlightTexture
@@ -810,7 +862,16 @@ static void ProjectDlightTexture( void ) {
 		return;
 	}
 
-	if ( r_dlightMode->integer == 1 && dlightFragmentProgram ) {
+	if ( backEnd.refdef.lightPass ) {
+		const vec2_t	*lightTexCoords;
+		const image_t	*image = LightPassTexture( &lightTexCoords );
+
+		RB_LightPass( image, lightTexCoords );
+		return;
+	}
+
+	// also in place of mode 2 where it can't run
+	if ( r_dlightMode->integer && dlightFragmentProgram ) {
 		PerPixelDlights();
 		return;
 	}

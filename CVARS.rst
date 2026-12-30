@@ -470,7 +470,7 @@ Client-Side
 ..
 
 :Name: r_dlightMode
-:Values: "0", "1"
+:Values: "0", "1", "2"
 :Default: "0"
 :Description:
    | 0: classic dynamic lights (saber, blaster and explosion lights), projected
@@ -481,6 +481,38 @@ Client-Side
      surfaces, like grass, face the light). Needs ARB vertex and fragment
      programs, otherwise the classic lights are used. ``r_dlightBacks 0``
      leaves the sides facing away from the light dark.
+   | 2: lights that fill the room: a saber shines from its whole blade and
+     reaches the walls around it, players are lit per pixel too, and surfaces
+     get relief and reflections made from their texture. There are no
+     shadows: a light can show on the other side of a thin wall. Set by the
+     ``ultra`` and ``movie`` presets. Needs OpenGL 2.1, otherwise 1 is used.
+
+..
+
+:Name: r_dlightReach
+:Values: "1" - "10"
+:Default: "3"
+:Description:
+   With ``r_dlightMode 2``, how many times farther than the classic light a
+   saber reaches. The lights of shots and explosions, large already, grow a
+   quarter as much.
+
+..
+
+:Name: r_dlightIntensity
+:Values: "0" - "8"
+:Default: "1"
+:Description:
+   Brightness of the lights of ``r_dlightMode 2``.
+
+..
+
+:Name: r_dlightRelief
+:Values: "0" - "4"
+:Default: "1"
+:Description:
+   Relief and reflections that the lights of ``r_dlightMode 2`` give to
+   surfaces. 0: smooth, matte surfaces.
 
 ..
 

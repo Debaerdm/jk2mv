@@ -303,6 +303,13 @@ void R_AddMD3Surfaces( trRefEntity_t *ent ) {
 		return;
 	}
 
+	if ( tr.refdef.lightPass ) {
+		const md3Frame_t *frame = (md3Frame_t *)( (byte *)header + header->ofsFrames ) + ent->e.frame;
+
+		R_LightPassModel( ent, ( VectorLength( frame->localOrigin ) + frame->radius ) *
+			( ent->e.nonNormalizedAxes ? VectorLength( ent->e.axis[0] ) : 1.0f ) );
+	}
+
 	//
 	// set up lighting now that we know we aren't culled
 	//
