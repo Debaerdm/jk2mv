@@ -9,6 +9,7 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
   - `vq11-motionblur` : le flou de mouvement en temps réel (`r_motionBlur`), avec la correction du ralenti (la fraction de milliseconde de l'horloge du jeu passe au renderer) ;
   - `bm8-botramp` : `sv_benchBotSnapshots`, `tools/bench/svramp.py`, les réglages d'un serveur à 40 Hz, et deux correctifs Win32 (minuteur de 1 ms d'un serveur qu'on ne voit pas, console dont la sortie est redirigée) ;
   - `sv5-fragments` : les fragments des gros messages au débit du client (`sv_fastFragments`) ;
+  - `fe-ghoul2-cpu` : les caches complets de FE-3, qui remplacent les deux caches du tour d'octobre ;
   - `vq3-px12` : captures et vidéo relues en arrière-plan, MJPEG encodé sur plusieurs threads (`r_captureAsync`), glow des miroirs et portails limité à leur surface. Fusionné avec « a capture without memory fails alone » : sans mémoire, l'encodage en arrière-plan rend la main à la lecture directe.
 - Le tour du 2026-10-11 a repris trois branches locales par cherry-pick, dans cet ordre :
   - `claude/fe3-ghoul2-cache` : les deux premiers caches de FE-3 (liste des os utilisés par instance, shader de chaque surface pour le dernier skin et le dernier modèle) et `bench_ghoul2` sorti des dénormaux ; restent les caches (c), (d) et (e) de ROADMAP.md.
@@ -25,7 +26,7 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
 ## Ce qui a été vérifié
 
 - **Tour du 2026-12-30, sous Windows** (MSVC 2022 x64, RTX 4080, assets retail) :
-  - ctest : 878 tests, tous verts, les tests Kyle compris (jamais passés auparavant avec les caches de FE-3 ; 827 sur 827 pour 634f04a) ; `smoke_render` et `smoke_client` verts dans de vraies fenêtres ;
+  - ctest : 888 tests, tous verts, les tests Kyle compris (jamais passés auparavant avec les caches de FE-3 ; 827 sur 827 pour 634f04a) ; `smoke_render` et `smoke_client` verts dans de vraies fenêtres ;
   - étape 1 de la piste 1.05 : serveur dédié avec 8 bots sur ffa_bespin à 40 Hz (p99 à 12 % du budget), `svrecord all`, changement de carte, client en `preset ultra` ;
   - `r_motionBlur` : deux vidéos d'une démo de sabre à timescale 0.05 identiques au bit près, images floutées regardées ; les lignes Render Scale, Light Priority et Motion Blur de la page Advanced vues et cliquées dans le vrai menu ;
   - `sv_fastFragments` : à rate 25000, gamestate reçu en 162 ms contre 1 156 ms avec 0, par un vrai client à travers `tests/net/netchan_timing.py` ;
@@ -57,9 +58,9 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
 - **Feuille de route :** la ligne « Reste » de chaque phase dans docs/ROADMAP.md. En bref :
   - BM-3 et BM-4 (baseline et images de référence sur ta machine), dont dépendent les critères chiffrés ;
   - un test scripté des refus hors démo (critère 2 de la phase 2) ;
-  - le reste de FE-3 (caches (c), (d) et (e)), FE-4, FE-5, RB-4/RB-3 et RB-5 ;
+  - FE-4, FE-5, RB-4/RB-3 et RB-5 ;
   - BM-13/14, et l'écriture de `sv_statsLog` hors de la frame serveur.
-- **Branches locales de la troisième vague pas encore reprises** (base 2de7198, relectures incomplètes) : `bm3-baseline`, `port-cxx11`, `fe-ghoul2-cpu`, `rb5-world-vbo` (à terminer), et ce qui reste d'utile dans `lows-client` et `lows-server`.
+- **Branches locales de la troisième vague pas encore reprises** (base 2de7198, relectures incomplètes) : `bm3-baseline`, `rb5-world-vbo` (à terminer), et ce qui reste d'utile dans `lows-client` et `lows-server`.
 - **Protocole 1.05 :** le propriétaire a tranché les 5 questions ouvertes (docs/PROTOCOL-1.05.md §7) : on relève toutes les limites, un serveur 1.05 refuse les clients 1.02-1.04, et le gameplay du mode 1.05 peut changer (liste à arrêter avant l'étape 3). L'étape 1 est faite sur `master` (§8) : le moteur lit les limites du protocole courant à l'exécution (`MV_MaxClients()`, `MV_MaxGEntities()` et `MV_ENTITYNUM_*` de `qcommon/mv_limits.h`), toujours 32 joueurs et 1024 entités pour tous les protocoles, sans changer le comportement.
   - Ce qui le vérifie :
     - le recensement (ctest `limits_census`, et `limits_census_selftest` pour ses propres règles) : chaque usage restant de `MAX_CLIENTS`, `MAX_GENTITIES`, `GENTITYNUM_BITS`, des `ENTITYNUM_*` et des configstrings qui suivent `MAX_CLIENTS` est classé, avec sa raison, dans `tests/limits/allowlist.txt` ;
