@@ -1316,6 +1316,34 @@ void CM_TraceThroughPatchCollide( traceWork_t *tw, const struct patchCollide_s *
 	} //end for
 } //end of the function CM_TraceThroughPatchCollide*/
 
+// what a point trace knows of a plane of a patch
+#define PATCHPLANE_UNKNOWN	0
+#define PATCHPLANE_BACK		1	// the trace starts behind it, or on it
+#define PATCHPLANE_FRONT	2
+
+/*
+====================
+CM_PointTracePatchPlane
+
+  the trace's relationship to one plane of the patch
+====================
+*/
+static byte CM_PointTracePatchPlane( const traceWork_t *tw, const patchPlane_t *plane, float *intersection ) {
+	const float	offset = DotProduct( tw->offsets[ plane->signbits ], plane->plane );
+	const float	d1 = DotProduct( tw->start, plane->plane ) - plane->plane[3] + offset;
+	const float	d2 = DotProduct( tw->end, plane->plane ) - plane->plane[3] + offset;
+
+	if ( d1 == d2 ) {
+		*intersection = 99999;
+	} else {
+		*intersection = d1 / ( d1 - d2 );
+		if ( *intersection <= 0 ) {
+			*intersection = 99999;
+		}
+	}
+	return d1 <= 0 ? PATCHPLANE_BACK : PATCHPLANE_FRONT;
+}
+
 /*
 ====================
 CM_TracePointThroughPatchCollide
@@ -1324,8 +1352,8 @@ CM_TracePointThroughPatchCollide
 ====================
 */
 void CM_TracePointThroughPatchCollide( traceWork_t *tw, const struct patchCollide_s *pc ) {
-	qboolean	frontFacing[MAX_PATCH_PLANES];
-	float		intersection[MAX_PATCH_PLANES];
+	byte		side[MAX_PATCH_PLANES];			// PATCHPLANE_*
+	float		intersection[MAX_PATCH_PLANES];	// valid if the side is known
 	float		intersect;
 	const patchPlane_t	*planes;
 	const facet_t	*facet;
@@ -1342,35 +1370,22 @@ void CM_TracePointThroughPatchCollide( traceWork_t *tw, const struct patchCollid
 	}
 #endif
 
-	// determine the trace's relationship to all planes
-	planes = pc->planes;
-	for ( i = 0 ; i < pc->numPlanes ; i++, planes++ ) {
-		offset = DotProduct( tw->offsets[ planes->signbits ], planes->plane );
-		d1 = DotProduct( tw->start, planes->plane ) - planes->plane[3] + offset;
-		d2 = DotProduct( tw->end, planes->plane ) - planes->plane[3] + offset;
-		if ( d1 <= 0 ) {
-			frontFacing[i] = qfalse;
-		} else {
-			frontFacing[i] = qtrue;
-		}
-		if ( d1 == d2 ) {
-			intersection[i] = 99999;
-		} else {
-			intersection[i] = d1 / ( d1 - d2 );
-			if ( intersection[i] <= 0 ) {
-				intersection[i] = 99999;
-			}
-		}
-	}
-
+	// A patch has hundreds of planes, most of them borders, and nearly every
+	// facet is ruled out by its surface plane alone: determine the trace's
+	// relationship to a plane when the first facet asks for it.
+	Com_Memset( side, PATCHPLANE_UNKNOWN, pc->numPlanes );
 
 	// see if any of the surface planes are intersected
 	facet = pc->facets;
 	for ( i = 0 ; i < pc->numFacets ; i++, facet++ ) {
-		if ( !frontFacing[facet->surfacePlane] ) {
+		k = facet->surfacePlane;
+		if ( side[k] == PATCHPLANE_UNKNOWN ) {
+			side[k] = CM_PointTracePatchPlane( tw, &pc->planes[k], &intersection[k] );
+		}
+		if ( side[k] != PATCHPLANE_FRONT ) {
 			continue;
 		}
-		intersect = intersection[facet->surfacePlane];
+		intersect = intersection[k];
 		if ( intersect < 0 ) {
 			continue;		// surface is behind the starting point
 		}
@@ -1379,7 +1394,10 @@ void CM_TracePointThroughPatchCollide( traceWork_t *tw, const struct patchCollid
 		}
 		for ( j = 0 ; j < facet->numBorders ; j++ ) {
 			k = facet->borderPlanes[j];
-			if ( frontFacing[k] ^ facet->borderInward[j] ) {
+			if ( side[k] == PATCHPLANE_UNKNOWN ) {
+				side[k] = CM_PointTracePatchPlane( tw, &pc->planes[k], &intersection[k] );
+			}
+			if ( ( side[k] == PATCHPLANE_FRONT ) ^ facet->borderInward[j] ) {
 				if ( intersection[k] > intersect ) {
 					break;
 				}

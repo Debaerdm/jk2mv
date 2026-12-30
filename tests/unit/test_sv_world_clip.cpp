@@ -1,6 +1,7 @@
 // test_sv_world_clip.cpp - world queries of the server on the real code:
-// unlinking from a world sector in O(1), the order of the area query, and
-// SV_Trace on an entity the game moved without relinking it
+// unlinking from a world sector in O(1), the order of the area query,
+// SV_Trace on an entity the game moved without relinking it, and the point
+// traces through curves
 //
 // Unlike the older server tests, this links the real engine sources: the
 // server's world module (src/server/sv_world.cpp) and the collision model
@@ -20,6 +21,8 @@
 
 #include "server/server.h"
 #include "qcommon/qfiles.h"
+#include "qcommon/cm_local.h"
+#include "qcommon/cm_patch.h"
 
 // the real SV_GentityNum, SV_SvEntityForGentity and SV_GEntityForSvEntity
 #include "server/sv_game_entities.h"
@@ -545,3 +548,100 @@ TEST(SvWorldClip, SentinelsFollowTheRuntimeLimit) {
 }
 
 } // namespace
+
+// ===========================================================================
+// CM_TracePointThroughPatchCollide works out the planes of a curve one by one,
+// as the facets ask for them; it used to start with all of them. A trace has to
+// end at the same place, to the last bit: client and server predict with it.
+
+namespace {
+
+void PlainPointTrace( traceWork_t *tw, const patchCollide_t *pc ) {
+	std::vector<char>	front( pc->numPlanes );
+	std::vector<float>	at( pc->numPlanes );
+
+	for ( int i = 0; i < pc->numPlanes; i++ ) {
+		const float	*plane = pc->planes[i].plane;
+		const float	offset = DotProduct( tw->offsets[pc->planes[i].signbits], plane );
+		const float	d1 = DotProduct( tw->start, plane ) - plane[3] + offset;
+		const float	d2 = DotProduct( tw->end, plane ) - plane[3] + offset;
+
+		front[i] = !( d1 <= 0 );
+		at[i] = d1 == d2 ? 99999 : d1 / ( d1 - d2 );
+		if ( at[i] <= 0 ) at[i] = 99999;
+	}
+	for ( int i = 0; i < pc->numFacets; i++ ) {
+		const facet_t	*facet = &pc->facets[i];
+		const float		hit = at[facet->surfacePlane];
+		int				j;
+
+		if ( !front[facet->surfacePlane] || hit < 0 || hit > tw->trace.fraction ) continue;
+		for ( j = 0; j < facet->numBorders; j++ ) {
+			const int	k = facet->borderPlanes[j];
+			if ( ( front[k] != 0 ) != ( facet->borderInward[j] != 0 ) ? at[k] > hit : at[k] < hit ) break;
+		}
+		if ( j < facet->numBorders ) continue;
+
+		const patchPlane_t	*plane = &pc->planes[facet->surfacePlane];
+		const float	offset = DotProduct( tw->offsets[plane->signbits], plane->plane );
+		const float	d1 = DotProduct( tw->start, plane->plane ) - plane->plane[3] + offset;
+		const float	d2 = DotProduct( tw->end, plane->plane ) - plane->plane[3] + offset;
+		tw->trace.fraction = ( d1 - SURFACE_CLIP_EPSILON ) / ( d1 - d2 );
+		if ( tw->trace.fraction < 0 ) tw->trace.fraction = 0;
+		VectorCopy( plane->plane, tw->trace.plane.normal );
+		tw->trace.plane.dist = plane->plane[3];
+	}
+}
+
+} // namespace
+
+TEST( CmPatch, PointTracesMatchThePlainAlgorithm ) {
+	std::mt19937	rng( 20261230 );
+	int				hits = 0, traces = 0, planes = 0;
+
+	cm_playerCurveClip = GetCvar( "cm_playerCurveClip", "1" );	// CM_LoadMap does it
+
+	for ( int c = 0; c < 60; c++ ) {
+		const int		width = 3 + 2 * (int)( rng() % 4 ), height = 3 + 2 * (int)( rng() % 4 );
+		const float		step = 16 + (float)( rng() % 64 ), bump = (float)( rng() % 96 );
+		const float		center = c % 3 ? 0.f : 20000.f;
+		const float		reach = step * MAX( width, height );
+		std::vector<float>	points( width * height * 3 );
+
+		for ( int i = 0; i < width * height; i++ ) {
+			points[i * 3] = center + ( i % width - width / 2 ) * step;
+			points[i * 3 + 1] = center + ( i / width - height / 2 ) * step;
+			points[i * 3 + 2] = center + bump * ( rng() % 1024 ) / 1024.f;
+		}
+		g_hunkUsed = 0;
+		const patchCollide_t *pc = CM_GeneratePatchCollide( width, height, (vec3_t *)&points[0] );
+		planes += pc->numPlanes;
+
+		for ( int t = 0; t < 1000; t++, traces++ ) {
+			traceWork_t	plain, lazy;
+
+			memset( &plain, 0, sizeof( plain ) );
+			for ( int j = 0; j < 3; j++ ) {
+				plain.start[j] = center + reach * ( (float)( rng() % 4096 ) / 2048.f - 1 );
+				plain.end[j] = center + reach * ( (float)( rng() % 4096 ) / 2048.f - 1 );
+			}
+			if ( t % 2 ) {	// aim at a point of the curve
+				const float	*target = &points[( rng() % ( width * height ) ) * 3];
+				for ( int j = 0; j < 3; j++ ) plain.end[j] = 2 * target[j] - plain.start[j];
+			}
+			if ( t % 8 == 0 ) plain.end[0] = plain.start[0], plain.end[1] = plain.start[1];	// straight down
+			if ( t % 97 == 0 ) VectorCopy( plain.start, plain.end );
+			plain.isPoint = qtrue;
+			plain.trace.fraction = t % 5 ? 1.f : (float)( rng() % 1024 ) / 1024.f;	// something closer was hit
+			lazy = plain;
+			const float	before = plain.trace.fraction;
+
+			PlainPointTrace( &plain, pc );
+			CM_TraceThroughPatchCollide( &lazy, pc );
+			ASSERT_EQ( 0, memcmp( &plain.trace, &lazy.trace, sizeof( plain.trace ) ) ) << "curve " << c << ", trace " << t;
+			hits += plain.trace.fraction < before;
+		}
+	}
+	EXPECT_GT( hits, traces / 10 );
+	EXPECT_GT( planes, 60 * 50 );
+}
