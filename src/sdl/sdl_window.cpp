@@ -1193,6 +1193,30 @@ void WIN_PumpEvents( void ) {
 	}
 }
 
+static int SDLCALL WIN_EscapeFilter( void *pressed, SDL_Event *e ) {
+	if ( e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_ESCAPE && !e->key.repeat ) {
+		*(qboolean *)pressed = qtrue;
+		return 0;
+	}
+	return 1;
+}
+
+/*
+During such a wait, whether Escape was pressed since the last call: the wait
+can be cancelled. Its key presses leave the queue, so that it doesn't also
+act once the frames go on; the key releases stay, they do nothing. The
+repeats of a key held down don't count: the press that started the wait
+(Escape ending a test scene and its video) may still be held.
+*/
+qboolean WIN_TakeEscape( void ) {
+	qboolean pressed = qfalse;
+
+	if ( SDL_WasInit( SDL_INIT_VIDEO ) ) {
+		SDL_FilterEvents( WIN_EscapeFilter, &pressed );
+	}
+	return pressed;
+}
+
 void WIN_SetTaskbarState(tbstate_t state, uint64_t current, uint64_t total) {
 	SDL_SysWMinfo info;
 

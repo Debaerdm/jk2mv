@@ -1,6 +1,7 @@
 // test_sys_spawn_helper.cpp - the program test_sys_spawn starts on Windows
 //
 //   exit <code>     exits with <code>
+//   sleep <ms>      waits that long, then exits with 0
 //   args ...        writes its arguments, each ended by a '\0', to its standard
 //                   output, as CommandLineToArgvW splits its command line (the
 //                   way ffmpeg reads it)
@@ -101,6 +102,10 @@ static int Inherited( char **argv ) {
 int main( int argc, char **argv ) {
 	if ( argc >= 3 && !strcmp( argv[1], "exit" ) ) {
 		return atoi( argv[2] );
+	}
+	if ( argc >= 3 && !strcmp( argv[1], "sleep" ) ) {
+		Sleep( (DWORD)atoi( argv[2] ) );
+		return 0;
 	}
 	if ( argc >= 2 && !strcmp( argv[1], "args" ) ) {
 		return PrintCommandLine();

@@ -691,9 +691,25 @@ void SCR_UpdateScreen( void ) {
 }
 
 static void SCR_DrawBusyField( stereoFrame_t stereoFrame, const char *message ) {
+	char		line[64];
+	int			lines = 1;
+	const char	*s;
+
+	for ( s = message; *s; s++ ) {
+		lines += *s == '\n';
+	}
 	re.BeginFrame( stereoFrame, SCR_ShouldSkipBackend() );
 	SCR_FillRect( 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, colorBlack );
-	SCR_DrawBigString( ( SCREEN_WIDTH - SCR_GetBigStringWidth( message ) ) / 2, 232, message, 1.0f );
+	// each line centered, the block too (one line where it always was)
+	for ( int y = ( SCREEN_HEIGHT - BIGCHAR_HEIGHT ) / 2 - ( lines - 1 ) * BIGCHAR_HEIGHT * 3 / 4; *message;
+		y += BIGCHAR_HEIGHT * 3 / 2 ) {
+		const char	*end = strchr( message, '\n' );
+		const int	length = end ? (int)( end - message ) : (int)strlen( message );
+
+		Q_strncpyz( line, message, MIN( length + 1, (int)sizeof( line ) ) );
+		SCR_DrawBigString( ( SCREEN_WIDTH - SCR_GetBigStringWidth( line ) ) / 2, y, line, 1.0f );
+		message += end ? length + 1 : length;
+	}
 	re.EndFrame();
 }
 

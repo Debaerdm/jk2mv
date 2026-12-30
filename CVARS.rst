@@ -1240,6 +1240,9 @@ Other Changes
   game's directory, /usr/local/bin or /opt/homebrew/bin on Linux and macOS;
   ``stopvideo`` ends it (adding the sound to a long recording takes a
   while: the screen counts the seconds, and the window stays responsive).
+  Escape during that wait stops ffmpeg: while it finishes the video, the
+  video is lost and its sound kept in videos/<name>.mp4.wav; while it adds
+  the sound, the video is kept without it, the sound in that file.
   Names are up to 42 letters, digits, '_', '-' and '.'. When ffmpeg
   fails, its messages are in videos/<name>.mp4.log. The frame rate comes
   from ``cl_aviFrameRate``, the quality from ``cl_mp4Crf`` (default 18, lower

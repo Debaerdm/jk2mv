@@ -182,11 +182,17 @@ static HANDLE Spawn( const char * const *argv, HANDLE input, const char *logPath
 	return pi.hProcess;
 }
 
-static int Wait( HANDLE process ) {
-	DWORD code = (DWORD)-1;
+static int Wait( HANDLE process, const std::atomic<bool> *cancel ) {
+	DWORD	code = (DWORD)-1;
+	bool	killed = false;
 
-	WaitForSingleObject( process, INFINITE );
-	if ( !GetExitCodeProcess( process, &code ) ) {
+	// with a cancel flag to watch, a look at it every 20 ms
+	while ( WaitForSingleObject( process, cancel ? 20 : INFINITE ) == WAIT_TIMEOUT ) {
+		if ( cancel && !killed && *cancel ) {
+			killed = TerminateProcess( process, (UINT)-1 ) != FALSE;
+		}
+	}
+	if ( killed || !GetExitCodeProcess( process, &code ) ) {
 		code = (DWORD)-1;
 	}
 	CloseHandle( process );
@@ -231,17 +237,17 @@ bool Sys_PipeWrite( sysPipe_t *pipe, const void *data, size_t length ) {
 	return true;
 }
 
-int Sys_PipeClose( sysPipe_t *pipe ) {
+int Sys_PipeClose( sysPipe_t *pipe, const std::atomic<bool> *cancel ) {
 	CloseHandle( pipe->input );
-	const int code = Wait( pipe->process );
+	const int code = Wait( pipe->process, cancel );
 	free( pipe );
 	return code;
 }
 
-int Sys_RunProcess( const char * const *argv, const char *logPath ) {
+int Sys_RunProcess( const char * const *argv, const char *logPath, const std::atomic<bool> *cancel ) {
 	HANDLE process = Spawn( argv, NULL, logPath );
 
-	return process ? Wait( process ) : -1;
+	return process ? Wait( process, cancel ) : -1;
 }
 
 #else // POSIX
@@ -251,6 +257,7 @@ int Sys_RunProcess( const char * const *argv, const char *logPath ) {
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -303,13 +310,32 @@ static bool Spawn( const char * const *argv, const int pipeFds[2], const char *l
 	return err == 0;
 }
 
-static int Wait( pid_t pid ) {
-	int status;
+static int Wait( pid_t pid, const std::atomic<bool> *cancel ) {
+	const struct timespec	interval = { 0, 20 * 1000 * 1000 };
+	int						status;
+	bool					killed = false;
 
-	while ( waitpid( pid, &status, 0 ) < 0 ) {
-		if ( errno != EINTR ) {
-			return -1;
+	for ( ;; ) {
+		// with a cancel flag to watch, a look at it every 20 ms
+		const pid_t done = waitpid( pid, &status, cancel ? WNOHANG : 0 );
+
+		if ( done == pid ) {
+			break;
 		}
+		if ( done < 0 ) {
+			if ( errno != EINTR ) {
+				return -1;
+			}
+			continue;
+		}
+		// still running: not reaped yet, so the pid is still its own
+		if ( cancel && !killed && *cancel ) {
+			killed = kill( pid, SIGKILL ) == 0;
+		}
+		nanosleep( &interval, NULL );
+	}
+	if ( killed ) {
+		return -1;
 	}
 	// a failed exec in the child reports 127
 	return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
@@ -358,20 +384,20 @@ bool Sys_PipeWrite( sysPipe_t *p, const void *data, size_t length ) {
 	return true;
 }
 
-int Sys_PipeClose( sysPipe_t *p ) {
+int Sys_PipeClose( sysPipe_t *p, const std::atomic<bool> *cancel ) {
 	close( p->input );
-	const int code = Wait( p->pid );
+	const int code = Wait( p->pid, cancel );
 	free( p );
 	return code;
 }
 
-int Sys_RunProcess( const char * const *argv, const char *logPath ) {
+int Sys_RunProcess( const char * const *argv, const char *logPath, const std::atomic<bool> *cancel ) {
 	pid_t pid;
 
 	if ( !Spawn( argv, NULL, logPath, &pid ) ) {
 		return -1;
 	}
-	return Wait( pid );
+	return Wait( pid, cancel );
 }
 
 #endif

@@ -732,23 +732,25 @@ flight (long with a slow preset), then the whole sound track. It is waited
 for on a thread of its own, while the window keeps taking its messages
 (otherwise the system marks the game as not responding after 5 s and offers
 to kill it, which would leave the temporary files) and shows what goes on.
-Called between frames, or inside one when ffmpeg stops during a capture:
-it only draws in the first case.
+Escape cancels the wait, as the hint under the message tells: ffmpeg is
+killed, and *cancelled set. Called between frames, or inside one when ffmpeg
+stops during a capture: it only draws in the first case.
 
 Closes the pipe and waits for its program, or runs argv; returns the exit
 code, or -1.
 ===============
 */
-static int CL_WaitForFFmpeg( sysPipe_t *pipe, const char * const *argv, const char *message )
+static int CL_WaitForFFmpeg( sysPipe_t *pipe, const char * const *argv, const char *message, const char *hint,
+	qboolean *cancelled )
 {
-	std::atomic<bool>	done( false );
+	std::atomic<bool>	done( false ), cancel( false );
 	int					code = -1;
 	const int			start = Sys_Milliseconds();
 	int					shown = -1;
 	std::thread			worker;
 
 	auto run = [&]() {
-		code = pipe ? Sys_PipeClose( pipe ) : Sys_RunProcess( argv, afd.logOS );
+		code = pipe ? Sys_PipeClose( pipe, &cancel ) : Sys_RunProcess( argv, afd.logOS, &cancel );
 		done = true;
 	};
 	try {
@@ -761,19 +763,25 @@ static int CL_WaitForFFmpeg( sysPipe_t *pipe, const char * const *argv, const ch
 		const int elapsed = Sys_Milliseconds() - start;
 
 		WIN_PumpEvents();
+		if ( !cancel && WIN_TakeEscape() ) {
+			cancel = true;
+			SCR_UpdateBusyScreen( "Cancelling..." );
+		}
 		// once the wait shows, a count of the seconds
-		if ( elapsed >= 250 && elapsed / 1000 != shown ) {
+		if ( !cancel && elapsed >= 250 && elapsed / 1000 != shown ) {
 			if ( shown < 0 ) {
 				S_ClearSoundBuffer();	// the sound device would repeat its buffer
 			}
 			shown = elapsed / 1000;
-			SCR_UpdateBusyScreen( va( "%s %i s", message, shown ) );
+			SCR_UpdateBusyScreen( va( "%s %i s\n%s", message, shown, hint ) );
 		}
 		Sys_Sleep( 10 );
 	}
 	if ( worker.joinable() ) {
 		worker.join();
 	}
+	// ffmpeg may have ended on its own just before
+	*cancelled = (qboolean)( cancel && code != 0 );
 	return code;
 }
 
@@ -781,15 +789,16 @@ static qboolean CL_CloseMP4( void )
 {
 	const int	frames = afd.numVideoFrames;
 	int			code;
+	qboolean	cancelled, soundCancelled = qfalse;
 
 	Com_Printf( "finishing %s...\n", afd.fileName );
 
 	// waits for ffmpeg to encode the frames still in flight
-	code = CL_WaitForFFmpeg( afd.mp4Pipe, NULL, "Finishing the video..." );
+	code = CL_WaitForFFmpeg( afd.mp4Pipe, NULL, "Finishing the video...", "Escape: give up the video", &cancelled );
 	afd.mp4Pipe = NULL;
-	if( code != 0 && FS_ReadFile( afd.mp4VideoQ, NULL ) <= 0 )
+	if( cancelled || ( code != 0 && FS_ReadFile( afd.mp4VideoQ, NULL ) <= 0 ) )
 	{
-		FS_HomeRemove( afd.mp4VideoQ );		// nothing in it
+		FS_HomeRemove( afd.mp4VideoQ );		// nothing in it, or cut off before its end: of no use
 	}
 
 	if( afd.wavF )
@@ -811,15 +820,37 @@ static qboolean CL_CloseMP4( void )
 
 			// encodes the whole sound track: long recordings take a while
 			Com_Printf( "adding the sound, please wait...\n" );
-			code = CL_WaitForFFmpeg( NULL, argv, "Adding the sound..." );
+			code = CL_WaitForFFmpeg( NULL, argv, "Adding the sound...", "Escape: keep it without sound",
+				&soundCancelled );
 			if( code == 0 )
 			{
 				FS_HomeRemove( afd.mp4VideoQ );
 				FS_HomeRemove( afd.wavName );
 			}
+			else if( soundCancelled )
+			{
+				// cut off before its end: the video without sound takes its name
+				FS_HomeRemove( afd.fileName );
+				if( !FS_Rename( afd.mp4VideoQ, afd.fileName ) )
+					Q_strncpyz( afd.fileName, afd.mp4VideoQ, sizeof( afd.fileName ) );
+			}
 		}
 	}
 
+	// what is left of a cancelled video
+	if( cancelled || soundCancelled )
+	{
+		FS_HomeRemove( afd.logName );
+		if( soundCancelled )
+			Com_Printf( S_COLOR_YELLOW "video_mp4: cancelled, %s has no sound (it is kept in %s), %i frames\n",
+				afd.fileName, afd.wavName, frames );
+		else if( afd.audio )
+			Com_Printf( S_COLOR_YELLOW "video_mp4: cancelled, %s is lost; its sound is kept in %s\n", afd.fileName,
+				afd.wavName );
+		else
+			Com_Printf( S_COLOR_YELLOW "video_mp4: cancelled, %s is lost\n", afd.fileName );
+		return qfalse;
+	}
 	if( code != 0 )
 	{
 		Com_Printf( S_COLOR_RED "video_mp4: ffmpeg failed (exit code %i), see %s; the temporary files are kept\n",

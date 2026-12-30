@@ -12,6 +12,7 @@
 #define SYS_SPAWN_H
 
 #include <stddef.h>
+#include <atomic>
 
 typedef struct sysPipe_s sysPipe_t;
 
@@ -23,10 +24,13 @@ sysPipe_t	*Sys_SpawnPipe( const char * const *argv, const char *logPath = NULL )
 bool		Sys_PipeWrite( sysPipe_t *pipe, const void *data, size_t length );
 
 // Closes the pipe, waits for the program and returns its exit code, or -1.
-int			Sys_PipeClose( sysPipe_t *pipe );
+// If *cancel turns true during the wait (another thread sets it), the
+// program is killed and the result is -1.
+int			Sys_PipeClose( sysPipe_t *pipe, const std::atomic<bool> *cancel = NULL );
 
 // Runs argv[0] with no input, waits and returns its exit code, or -1 if it
-// couldn't be started.
-int			Sys_RunProcess( const char * const *argv, const char *logPath = NULL );
+// couldn't be started or was killed through cancel, as above.
+int			Sys_RunProcess( const char * const *argv, const char *logPath = NULL,
+				const std::atomic<bool> *cancel = NULL );
 
 #endif // SYS_SPAWN_H

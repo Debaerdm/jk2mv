@@ -6,9 +6,13 @@
 // again without the handle list, as on Windows XP (SYS_SPAWN_NO_HANDLE_LIST).
 
 #include <gtest/gtest.h>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 #include <algorithm>
 #include "sys/sys_spawn.h"
@@ -45,6 +49,24 @@ std::string FileContents( const std::string &path ) {
 		fclose( f );
 	}
 	return data;
+}
+
+// Waits for a program that runs for a minute, or less if cancelled: video_mp4
+// sets the flag from the main thread while another one waits. The program
+// must be killed, with -1 as the result, and only once the flag is set.
+void ExpectCancelKills( const std::function<int( const std::atomic<bool> * )> &wait ) {
+	std::atomic<bool>	cancel( false );
+	std::thread			canceller( [&cancel]() {
+		std::this_thread::sleep_for( std::chrono::milliseconds( 300 ) );
+		cancel = true;
+	} );
+	const auto			start = std::chrono::steady_clock::now();
+
+	EXPECT_EQ( wait( &cancel ), -1 );
+	const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>( std::chrono::steady_clock::now() - start );
+	canceller.join();
+	EXPECT_GE( elapsed.count(), 250 );
+	EXPECT_LT( elapsed.count(), 10000 );
 }
 
 } // namespace
@@ -278,6 +300,28 @@ TEST(SPAWN_SUITE, OutputGoesToTheLog) {
 	remove( log.c_str() );
 }
 
+TEST(SPAWN_SUITE, CancelKillsTheProgram) {
+	const std::string	helper = Helper();
+	const char			*argv[] = { helper.c_str(), "sleep", "60000", nullptr };
+	const char			*quick[] = { helper.c_str(), "exit", "7", nullptr };
+	std::atomic<bool>	never( false );
+
+	// a flag that stays false changes nothing
+	EXPECT_EQ( Sys_RunProcess( quick, nullptr, &never ), 7 );
+	sysPipe_t *pipe = Sys_SpawnPipe( quick );
+	ASSERT_NE( pipe, nullptr );
+	EXPECT_EQ( Sys_PipeClose( pipe, &never ), 7 );
+
+	ExpectCancelKills( [&argv]( const std::atomic<bool> *cancel ) {
+		return Sys_RunProcess( argv, nullptr, cancel );
+	} );
+	// the pipe is closed first: a program that doesn't read it goes on
+	ExpectCancelKills( [&argv]( const std::atomic<bool> *cancel ) {
+		sysPipe_t *p = Sys_SpawnPipe( argv );
+		return p ? Sys_PipeClose( p, cancel ) : -2;
+	} );
+}
+
 TEST(SPAWN_SUITE, HandlesTheProgramInherits) {
 	// a file the game has open, inheritable like its Winsock socket and the
 	// files of the C runtime
@@ -370,6 +414,27 @@ TEST(SysSpawn, WritingToAnExitedProgramFailsWithoutKillingUs) {
 	}
 	EXPECT_TRUE( failed );
 	EXPECT_EQ( Sys_PipeClose( pipe ), 0 );
+}
+
+TEST(SysSpawn, CancelKillsTheProgram) {
+	const char			*argv[] = { "sleep", "60", nullptr };
+	const char			*quick[] = { "sh", "-c", "exit 7", nullptr };
+	std::atomic<bool>	never( false );
+
+	// a flag that stays false changes nothing
+	EXPECT_EQ( Sys_RunProcess( quick, nullptr, &never ), 7 );
+	sysPipe_t *pipe = Sys_SpawnPipe( quick );
+	ASSERT_NE( pipe, nullptr );
+	EXPECT_EQ( Sys_PipeClose( pipe, &never ), 7 );
+
+	ExpectCancelKills( [&argv]( const std::atomic<bool> *cancel ) {
+		return Sys_RunProcess( argv, nullptr, cancel );
+	} );
+	// the pipe is closed first: a program that doesn't read it goes on
+	ExpectCancelKills( [&argv]( const std::atomic<bool> *cancel ) {
+		sysPipe_t *p = Sys_SpawnPipe( argv );
+		return p ? Sys_PipeClose( p, cancel ) : -2;
+	} );
 }
 
 TEST(SysSpawn, OutputGoesToTheLog) {
