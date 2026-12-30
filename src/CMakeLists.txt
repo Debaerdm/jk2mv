@@ -443,6 +443,7 @@ if (BuildMVMP)
 		"renderer/tr_motionblur.h"
 		"renderer/tr_renderscale.h"
 		"renderer/tr_capturering.h"
+		"renderer/tr_portalrect.h"
 
 		"renderer/tr_WorldEffects.cpp"
 		"renderer/tr_animation.cpp"
@@ -461,6 +462,7 @@ if (BuildMVMP)
 		"renderer/tr_marks.cpp"
 		"renderer/tr_motionblur.cpp"
 		"renderer/tr_noise.cpp"
+		"renderer/tr_portalrect.cpp"
 		"renderer/tr_postfx.cpp"
 		"renderer/tr_quicksprite.cpp"
 		"renderer/tr_renderscale.cpp"

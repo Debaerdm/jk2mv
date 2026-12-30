@@ -31,6 +31,9 @@ driver and software OpenGL, and checks the screenshots:
   - at r_renderScale 2 and 0.6 the console text and the debug graph keep
     their size in the window: 8 pixels per character and 16 per line to the
     nearest pixel of the frame, a 32 pixel graph
+  - a mirror shows the lamp behind the camera, which glows in it with r_fbo
+    0 and 1 alike (MSAA too), and the glow leaves the view around the
+    mirror alone: no halo past its edge; with a global fog too
 
 usage: render_smoke.py <jk2mvmp> <directory holding the built base/> <work dir>
 """
@@ -91,6 +94,21 @@ DLIGHT_RUNS = {
     'crowd_classic': (DLIGHT_SCENE[:-1] + ['dlights'], ['+set', 'r_dlightPriority', '0']),
     'crowd': (DLIGHT_SCENE[:-1] + ['dlights'], ['+set', 'r_dlightPriority', '1']),
 }
+# in front of the mirror on the back wall, looking at it: it shows the room
+# behind the camera, the lamp cut in two by its edge in the middle of the view
+MIRROR_SCENE = ['+testscene', 'ci_box', '-300', '0', '208', '180', '0', 'mirror']
+# the same in ci_fog, whose global fog makes each view with glow clear the
+# screen to its color first: not over the mirror view drawn just before
+FOG_MIRROR_SCENE = ['+testscene', 'ci_fog', '-300', '0', '208', '180', '0', 'mirror']
+MIRROR_RUNS = {
+    'mirror': (MIRROR_SCENE, []),
+    'mirror_fbo': (MIRROR_SCENE, ['+set', 'r_fbo', '1']),
+    'mirror_glow': (MIRROR_SCENE, ['+set', 'r_DynamicGlow', '1']),
+    'mirror_glow_fbo': (MIRROR_SCENE, ['+set', 'r_DynamicGlow', '1', '+set', 'r_fbo', '1']),
+    'mirror_glow_msaa': (MIRROR_SCENE, ['+set', 'r_DynamicGlow', '1', '+set', 'r_fbo', '1',
+                                        '+set', 'r_ext_multisample', '4']),
+    'mirror_fog_glow': (FOG_MIRROR_SCENE, ['+set', 'r_DynamicGlow', '1']),
+}
 # uncompressed video of the spinning scene from its first frame: the camera
 # starts 20 degrees right of the lamp and turns left, so the lamp crosses
 # the view; the run ends on the menu after testscene off
@@ -128,6 +146,16 @@ VIEW_UNDER_CONSOLE = (100, 400, 540, 470)
 # pure green in the stub's full screen main menu (make_stub_base.py), under
 # the half console and above the menu's bottom band
 MENU_PROBE = (280, 300, 360, 380)
+# in the mirror scene the mirror covers x 320-628, y 68-412, and the lamp's
+# reflection x 307-333, y 227-253, of which the mirror shows the right half
+MIRROR_LAMP = (322, 231, 331, 249)
+LAMP_OUTSIDE = (309, 231, 318, 249)     # where the left half would be: the bare wall
+MIRROR_HALO = (334, 222, 350, 258)      # right of the lamp's reflection, in the mirror
+
+
+def outside_mirror(x, y):
+    # the view around the mirror, a few pixels off its edges
+    return x < 316 or x > 632 or y < 64 or y > 416
 
 
 class Shot:
@@ -249,6 +277,11 @@ def motion_compare(sharp, blurred, shares):
                 total += d
                 count += 1
     return largest, total / max(count, 1), blur / samples
+
+
+def compare_where(a, b, where):
+    """Number of differing pixels at the (x, y) top-down where says."""
+    return sum(1 for y in range(a.height) for x in range(a.width) if where(x, y) and a.rgb(x, y) != b.rgb(x, y))
 
 
 def compare(a, b):
@@ -400,6 +433,7 @@ def main():
     runs = [(name, args, SCENE, shown_shot(name) if name in SCALE_RUNS else ()) for name, args in RUNS.items()]
     runs += [(name, args, scene, ()) for name, (scene, args) in DLIGHT_RUNS.items()]
     runs += [(name, args, SCENE, CONSOLE) for name, args in GRADE_RUNS.items()]
+    runs += [(name, args, scene, ()) for name, (scene, args) in MIRROR_RUNS.items()]
     runs.append(('video', VIDEO_ARGS, VIDEO_SCENE, VIDEO_AFTER))
     runs += [(name, text_args(scale), SCENE, text_after(name)) for name, scale in TEXT_RUNS.items()]
     runs += [motion_run(name, video, blur) for name, (video, blur) in MOTION_RUNS.items()]
@@ -487,6 +521,28 @@ def main():
         check(max(abs(p - q) for p, q in zip(view_floor, graded_floor)) <= 3,
               'the graded view differs with r_fbo: %s vs %s' % (view_floor, graded_floor))
         check(max(view_floor) - min(view_floor) <= 2, 'noir left color in the view: %s' % view_floor)
+
+        # the mirror view's glow keeps to the mirror: the lamp's reflection
+        # glows the same with r_fbo 0 and 1, and nothing glows in the view
+        # around the mirror, which the glow leaves as it is
+        plain = shots['mirror']
+        lamp, bare = plain.mean(MIRROR_LAMP), plain.mean(LAMP_OUTSIDE)
+        print('mirror: reflected lamp %s, bare wall beside it %s' % ([round(c) for c in lamp], [round(c) for c in bare]))
+        check(min(lamp) >= 150 and max(bare) <= 120, 'the mirror does not show the lamp')
+        for name, ref in (('mirror_glow', 'mirror'), ('mirror_glow_fbo', 'mirror_fbo'), ('mirror_glow_msaa', None)):
+            halo = shots[name].mean(MIRROR_HALO)[0] - plain.mean(MIRROR_HALO)[0]
+            print('%s: glow around the reflected lamp +%.1f' % (name, halo))
+            check(halo >= 3, '%s: no glow around the lamp in the mirror' % name)
+            if ref:
+                outside = compare_where(shots[name], shots[ref], outside_mirror)
+                check(outside == 0, '%s: the glow changed %d pixels around the mirror' % (name, outside))
+        differing, largest = compare(shots['mirror_glow'], shots['mirror_glow_fbo'])
+        print('mirror_glow vs mirror_glow_fbo: %d pixels differ, by up to %d' % (differing, largest))
+        check(differing <= 640 * 480 // 50 and largest <= 4,
+              'mirror_glow and mirror_glow_fbo differ: %d pixels, up to %d' % (differing, largest))
+        fog_lamp = shots['mirror_fog_glow'].mean(MIRROR_LAMP)
+        print('mirror in a global fog with glow: reflected lamp %s' % [round(c) for c in fog_lamp])
+        check(min(fog_lamp) >= 150, 'with a global fog and glow, the main view wiped the mirror view')
 
         # the recording holds the spinning scene, and stops with it
         avi = os.path.join(work, 'base', 'videos', 'ci_spin.avi')
@@ -586,7 +642,7 @@ def main():
         print('render smoke test FAILED:\n  ' + '\n  '.join(errors))
         sys.exit(1)
     print('render smoke test passed: offscreen path identical, bloom, HDR, per-pixel lights, view grading, test scene '
-          'video, motion blur and render scale work, text and graph sizes kept, no GL error')
+          'video, motion blur, render scale and glow in a mirror work, text and graph sizes kept, no GL error')
 
 
 if __name__ == '__main__':

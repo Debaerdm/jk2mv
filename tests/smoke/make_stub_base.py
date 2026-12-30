@@ -4,8 +4,9 @@
 The retail JK2 assets can't be used in CI, so this writes the minimum the
 engine needs to start a server and a client: an assets5.pk3 placeholder,
 empty string packages, a bot list, a menu list with a stand-in full screen
-main menu and a tiny box map (maps/ci_box.bsp). The mvsdk assets built with
-the engine (assetsmv.pk3, assetsmv2.pk3) are copied from the build output.
+main menu and a tiny box map (maps/ci_box.bsp, and ci_fog.bsp with a global
+fog). The mvsdk assets built with the engine (assetsmv.pk3, assetsmv2.pk3)
+are copied from the build output.
 
 usage: make_stub_base.py <output dir> <directory holding the built base/>
 """
@@ -31,6 +32,7 @@ LS_NORMAL, LS_NONE = 0, 0xff
 # visible surfaces for the renderer test (testscene ci_box -256 0 96):
 # shader, corners, vertex color. A room, a wall, a white lamp and two
 # overlapping red strips; the additive ones go over 1.0 in HDR and glow.
+# Behind that camera, a mirror on the back wall (testscene ... mirror).
 SCENE_SURFACES = [
     ('textures/ci/floor', [(-512, -512, 0), (512, -512, 0), (512, 512, 0), (-512, 512, 0)], (70, 70, 80)),
     ('textures/ci/wall', [(448, -384, 0), (448, 384, 0), (448, 384, 384), (448, -384, 384)], (110, 110, 120)),
@@ -43,6 +45,9 @@ SCENE_SURFACES = [
     ('textures/ci/lamp', [(440, -48, 160), (440, 48, 160), (440, 48, 256), (440, -48, 256)], (255, 255, 255)),
     ('textures/ci/red', [(436, 160, 64), (436, 192, 64), (436, 192, 320), (436, 160, 320)], (255, 255, 255)),
     ('textures/ci/red', [(432, 164, 64), (432, 196, 64), (432, 196, 320), (432, 164, 320)], (255, 255, 255)),
+    # a mirror on the back wall, behind the cameras of the other scenes; its
+    # edge runs through the middle of the lamp's reflection
+    ('textures/ci/mirror', [(-508, 0, 96), (-508, 200, 96), (-508, 200, 320), (-508, 0, 320)], (255, 255, 255)),
 ]
 
 # Full screen like the retail main menu, so the tests go through the same
@@ -89,6 +94,11 @@ SCENE_SHADERS = (
     '\t\trgbGen const ( 1 1 1 )\n\t\tglow\n\t}\n}\n'
     'textures/ci/red\n{\n\tcull none\n\t{\n\t\tmap $whiteimage\n\t\tblendfunc GL_ONE GL_ONE\n'
     '\t\trgbGen const ( 1 0.25 0.1 )\n\t\tglow\n\t}\n}\n'
+    # the reflection, a little darker
+    'textures/ci/mirror\n{\n\tportal\n\tcull none\n\t{\n\t\tmap $whiteimage\n\t\tblendfunc GL_DST_COLOR GL_ZERO\n'
+    '\t\trgbGen const ( 0.8 0.8 0.8 )\n\t\tdepthWrite\n\t}\n}\n'
+    # global fog of ci_fog: its color fills the screen before each frame
+    'textures/ci/fog\n{\n\tfogparms ( 0.3 0.1 0.1 ) 8192\n}\n'
 )
 
 
@@ -122,14 +132,16 @@ def scene_lumps(first_shader):
     return shaders, verts, indexes, surfaces
 
 
-def make_box_bsp(path):
+def make_box_bsp(path, fog=False):
     """Minimal RBSP v1 map: one solid floor brush, one node, two leafs, and
-    the visible SCENE_SURFACES in the open leaf."""
+    the visible SCENE_SURFACES in the open leaf; with fog, a global fog."""
     size = 1024.0
     ents = (
         '{\n"classname" "worldspawn"\n}\n'
         '{\n"classname" "info_player_deathmatch"\n"origin" "0 0 64"\n"angle" "0"\n}\n'
         '{\n"classname" "info_player_deathmatch"\n"origin" "256 0 64"\n"angle" "180"\n}\n'
+        # the mirror's portal surface (no camera: a mirror), as in duel_hangar
+        '{\n"classname" "misc_portal_surface"\n"origin" "-500 100 208"\n}\n'
     ).encode() + b'\0'
     while len(ents) % 4:
         ents += b'\0'
@@ -175,6 +187,9 @@ def make_box_bsp(path):
     lumps[9] = brushsides
     lumps[10] = verts
     lumps[11] = indexes
+    if fog:
+        # no brush: the whole world
+        lumps[12] = struct.pack('64sii', b'textures/ci/fog', -1, -1)
     lumps[13] = surfaces
 
     ofs = 8 + 18 * 8
@@ -222,6 +237,7 @@ def main():
         write(os.path.join(base, 'ui', name), '{\n\tloadMenu { "ui/ci_main.menu" }\n}\n')
 
     make_box_bsp(os.path.join(base, 'maps', 'ci_box.bsp'))
+    make_box_bsp(os.path.join(base, 'maps', 'ci_fog.bsp'), fog=True)
 
     for name in ('assetsmv.pk3', 'assetsmv2.pk3'):
         src = os.path.join(built, 'base', name)

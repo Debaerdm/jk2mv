@@ -1,7 +1,7 @@
 // cl_testscene.cpp -- testscene command: draws a map from a fixed camera
 // while disconnected, without the game modules
 //
-// testscene <map> [x y z [yaw [pitch]]] [dlight | dlights] [spin]
+// testscene <map> [x y z [yaw [pitch]]] [dlight | dlights] [spin] [mirror]
 // testscene off
 //
 // For trying renderer settings on a map and for the renderer smoke test,
@@ -9,10 +9,14 @@
 // optional dlight adds a fixed dynamic light in front of the camera; dlights
 // adds it after 40 others behind the camera, past the classic limit of 32
 // lights (r_dlightPriority). spin turns the camera at 90 degrees per second
-// of client time, for time based effects (video motion blur). The scene
-// takes the place of the main menu until testscene off or Escape.
+// of client time, for time based effects (video motion blur). mirror shows
+// the map's mirrors (misc_portal_surface without a camera), as the game
+// does. The scene takes the place of the main menu until testscene off or
+// Escape.
 
 #include "client.h"
+
+#define MAX_TESTSCENE_MIRRORS	8
 
 static struct {
 	qboolean	active;
@@ -21,7 +25,43 @@ static struct {
 	int			startTime;
 	vec3_t		origin;
 	vec3_t		angles;
+	int			numMirrors;
+	vec3_t		mirrors[MAX_TESTSCENE_MIRRORS];	// misc_portal_surface origins
 } testScene;
+
+// the misc_portal_surface entities without a target (a camera) in the map's
+// entities: the game makes them mirrors
+static void CL_TestSceneMirrors( void ) {
+	char		token[MAX_TOKEN_CHARS];
+	char		key[MAX_TOKEN_CHARS];
+	qboolean	portal = qfalse, target = qfalse, origin = qfalse;
+	vec3_t		point = { 0, 0, 0 };
+
+	testScene.numMirrors = 0;
+	// the renderer goes back to the start of the entities once through them
+	while ( re.GetEntityToken( token, sizeof( token ) ) ) {
+		if ( !Q_stricmp( token, "{" ) ) {
+			portal = target = origin = qfalse;
+		} else if ( !Q_stricmp( token, "}" ) ) {
+			if ( portal && origin && !target && testScene.numMirrors < MAX_TESTSCENE_MIRRORS ) {
+				VectorCopy( point, testScene.mirrors[testScene.numMirrors] );
+				testScene.numMirrors++;
+			}
+		} else {
+			Q_strncpyz( key, token, sizeof( key ) );
+			if ( !re.GetEntityToken( token, sizeof( token ) ) ) {
+				break;
+			}
+			if ( !Q_stricmp( key, "classname" ) ) {
+				portal = (qboolean)!Q_stricmp( token, "misc_portal_surface" );
+			} else if ( !Q_stricmp( key, "target" ) ) {
+				target = qtrue;
+			} else if ( !Q_stricmp( key, "origin" ) ) {
+				origin = (qboolean)( sscanf( token, "%f %f %f", &point[0], &point[1], &point[2] ) == 3 );
+			}
+		}
+	}
+}
 
 // the renderer was (re)started: the world it had is gone
 void CL_TestSceneReset( void ) {
@@ -54,7 +94,7 @@ static void CL_TestScene_f( void ) {
 	int		argc = Cmd_Argc();
 
 	if ( argc < 2 ) {
-		Com_Printf( "usage: testscene <map> [x y z [yaw [pitch]]] [dlight | dlights] [spin], testscene off\n" );
+		Com_Printf( "usage: testscene <map> [x y z [yaw [pitch]]] [dlight | dlights] [spin] [mirror], testscene off\n" );
 		return;
 	}
 	if ( !Q_stricmp( Cmd_Argv( 1 ), "off" ) ) {
@@ -73,6 +113,8 @@ static void CL_TestScene_f( void ) {
 	}
 
 	// keywords after the numbers
+	qboolean mirrors = qfalse;
+
 	testScene.dlights = 0;
 	testScene.spin = qfalse;
 	while ( argc > 2 ) {
@@ -84,6 +126,8 @@ static void CL_TestScene_f( void ) {
 			testScene.dlights = 2;
 		} else if ( !Q_stricmp( word, "spin" ) ) {
 			testScene.spin = qtrue;
+		} else if ( !Q_stricmp( word, "mirror" ) ) {
+			mirrors = qtrue;
 		} else {
 			break;
 		}
@@ -109,6 +153,10 @@ static void CL_TestScene_f( void ) {
 	// before, but an aborted local map load leaves another map's behind.
 	CM_DeleteCachedMap( qtrue );
 	re.LoadWorld( name );
+	testScene.numMirrors = 0;
+	if ( mirrors ) {
+		CL_TestSceneMirrors();
+	}
 	testScene.active = qtrue;
 	testScene.startTime = cls.realtime;
 	if ( uivm ) {
@@ -159,6 +207,18 @@ void CL_DrawTestScene( void ) {
 		VectorMA( rd.vieworg, 192.0f, rd.viewaxis[0], light );
 		light[2] = rd.vieworg[2] - 32.0f;
 		re.AddLightToScene( light, 200.0f, 0.3f, 0.5f, 1.0f );
+	}
+	// a mirror's portal surface entity, as the cgame adds it (CG_Portal):
+	// the renderer only draws a portal view through one
+	for ( int i = 0; i < testScene.numMirrors; i++ ) {
+		refEntity_t	mirror;
+
+		Com_Memset( &mirror, 0, sizeof( mirror ) );
+		mirror.reType = RT_PORTALSURFACE;
+		VectorCopy( testScene.mirrors[i], mirror.origin );
+		VectorCopy( testScene.mirrors[i], mirror.oldorigin );
+		AxisClear( mirror.axis );
+		re.AddRefEntityToScene( &mirror, qfalse );
 	}
 	re.RenderScene( &rd );
 }

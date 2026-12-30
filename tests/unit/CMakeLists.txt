@@ -213,6 +213,12 @@ add_jk2mv_test(test_r_capturering
   ${CMAKE_SOURCE_DIR}/src/renderer/tr_capturering.cpp
 )
 
+# Renderer: where a mirror or portal is on the screen (its view's glow)
+add_jk2mv_test(test_r_portalrect
+  test_r_portalrect.cpp
+  ${CMAKE_SOURCE_DIR}/src/renderer/tr_portalrect.cpp
+)
+
 # ==============================================================================
 # Server: snapshot entity ring (uses the real engine header)
 # ==============================================================================

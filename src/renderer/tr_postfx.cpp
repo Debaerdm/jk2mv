@@ -844,14 +844,19 @@ qboolean R_PostFXGlowBegin( void ) {
 	return qtrue;
 }
 
-// glowing objects drawn: resolve them into tr.screenGlow with MSAA
-void R_PostFXGlowObjectsDone( void ) {
+// glowing objects drawn: resolve them into tr.screenGlow with MSAA, the
+// whole target or only area (x, y, width, height), all the blur reads of a
+// mirror or portal view
+void R_PostFXGlowObjectsDone( const int *area ) {
 	if ( pfx.samples ) {
-		// the whole target, the scissor would limit the blit to the view
-		qglScissor( 0, 0, pfx.width, pfx.height );
+		const int x = area ? area[0] : 0, y = area ? area[1] : 0;
+		const int w = area ? area[2] : pfx.width, h = area ? area[3] : pfx.height;
+
+		// the scissor would limit the blit to the view
+		qglScissor( x, y, w, h );
 		qglBindFramebuffer( GL_READ_FRAMEBUFFER, pfx.glow.objectsFbo );
 		qglBindFramebuffer( GL_DRAW_FRAMEBUFFER, pfx.glow.resolveFbo );
-		qglBlitFramebuffer( 0, 0, pfx.width, pfx.height, 0, 0, pfx.width, pfx.height, GL_COLOR_BUFFER_BIT, GL_NEAREST );
+		qglBlitFramebuffer( x, y, x + w, y + h, x, y, x + w, y + h, GL_COLOR_BUFFER_BIT, GL_NEAREST );
 	}
 }
 
@@ -883,22 +888,26 @@ static void R_ResolveScene( int x, int y, int w, int h ) {
 
 /*
 ==================
-R_PostFXCopyFrame
+R_PostFXCopyFrameArea
 
-glCopyTexSubImage2D of the frame being drawn into the bound rectangle texture
-(glow pass). Multisampled framebuffers can't be copied from: the area is
-resolved into the scene target first.
+glCopyTexSubImage2D of an area of the frame being drawn into the same area
+of the bound rectangle texture (glow pass). Multisampled framebuffers can't
+be copied from: the area is resolved into the scene target first.
 ==================
 */
-void R_PostFXCopyFrame( int width, int height ) {
+void R_PostFXCopyFrameArea( int x, int y, int width, int height ) {
 	if ( pfx.drawing && pfx.samples ) {
-		R_ResolveScene( 0, 0, width, height );
+		R_ResolveScene( x, y, width, height );
 		qglBindFramebuffer( GL_READ_FRAMEBUFFER, pfx.scene.fbo );
-		qglCopyTexSubImage2D( GL_TEXTURE_RECTANGLE_ARB, 0, 0, 0, 0, 0, width, height );
+		qglCopyTexSubImage2D( GL_TEXTURE_RECTANGLE_ARB, 0, x, y, x, y, width, height );
 		qglBindFramebuffer( GL_FRAMEBUFFER, pfx.msaaFbo );
 		return;
 	}
-	qglCopyTexSubImage2D( GL_TEXTURE_RECTANGLE_ARB, 0, 0, 0, 0, 0, width, height );
+	qglCopyTexSubImage2D( GL_TEXTURE_RECTANGLE_ARB, 0, x, y, x, y, width, height );
+}
+
+void R_PostFXCopyFrame( int width, int height ) {
+	R_PostFXCopyFrameArea( 0, 0, width, height );
 }
 
 // draws a source rectangle over the whole current viewport

@@ -21,6 +21,7 @@ bool g_bDynamicGlowSupported = false;
 
 static void RB_DrawGlowOverlay( qboolean drawScene );
 static void RB_BlurGlowTexture( qboolean offscreen );
+static void RB_GlowReadArea( int area[4] );
 #define MAX_GLOW_PASSES		16		// with the automatic glow size
 const void *RB_GammaCorrection( const void *data );
 
@@ -481,6 +482,14 @@ void RB_BeginDrawingView (void) {
 	//
 	SetViewportAndScissor();
 
+	// the glowing objects of a mirror or portal view only where its portal
+	// surface is: the main view draws over the rest
+	if ( g_bRenderGlowingObjects && backEnd.viewParms.isPortal && backEnd.viewParms.portalRect[2] > 0 ) {
+		const int *rect = backEnd.viewParms.portalRect;
+
+		qglScissor( rect[0], rect[1], rect[2], rect[3] );
+	}
+
 	// ensures that depth writes are enabled for the depth clear
 	GL_State( GLS_DEFAULT );
 	// clear relevant buffers
@@ -500,7 +509,9 @@ void RB_BeginDrawingView (void) {
 #endif
 	}
 
-	if ( /*tr.refdef.rdflags & RDF_AUTOMAP ||*/ (!( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) && r_DynamicGlow->integer && !g_bRenderGlowingObjects ) )
+	// (not over the mirror or portal view just drawn, which this view shows
+	// through its portal surface)
+	if ( /*tr.refdef.rdflags & RDF_AUTOMAP ||*/ (!( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) && r_DynamicGlow->integer && !g_bRenderGlowingObjects && !backEnd.overPortalView ) )
 	{
 		if (tr.world && tr.world->globalFog != -1)
 		{ //this is because of a bug in multiple scenes I think, it needs to clear for the second scene but it doesn't normally.
@@ -1066,11 +1077,34 @@ const void	*RB_DrawSurfs( const void *data ) {
 
 	backEnd.refdef = cmd->refdef;
 	backEnd.viewParms = cmd->viewParms;
+	// a mirror or portal view is drawn first, then the view that shows it
+	backEnd.overPortalView = (qboolean)( backEnd.portalViewDrawn && !backEnd.viewParms.isPortal );
+	backEnd.portalViewDrawn = backEnd.viewParms.isPortal;
 
 	RB_RenderDrawSurfList( cmd->drawSurfs, cmd->numDrawSurfs );
 
-	if ( !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) && g_bDynamicGlowSupported && r_DynamicGlow->integer )
+	// nothing in the view glows (often a mirror's view): the pass would add
+	// nothing, its copies and blur are skipped. Not with r_DynamicGlow 2,
+	// which shows the glow alone, so black, nor in hyperspace, whose flat
+	// color the pass draws again.
+	if ( !(backEnd.refdef.rdflags & RDF_NOWORLDMODEL) && g_bDynamicGlowSupported && r_DynamicGlow->integer &&
+		( backEnd.viewParms.hasGlow || r_DynamicGlow->integer == 2 || ( backEnd.refdef.rdflags & RDF_HYPERSPACE ) ) )
 	{
+		// A mirror or portal view only shows through its portal surface: the
+		// view drawn next covers the rest of the screen. Its glow keeps to the
+		// rectangle of that surface (portalRect), with its own blur, so the
+		// halos of what the mirror shows end at its edges, and the next view's
+		// glow, which doesn't draw the mirror's objects again, adds nothing
+		// to them. It reads around the rectangle as far as the blur spreads
+		// (read).
+		const int	*rect = backEnd.viewParms.isPortal && backEnd.viewParms.portalRect[2] > 0 ?
+			backEnd.viewParms.portalRect : NULL;
+		int			read[4];
+
+		if ( rect ) {
+			RB_GlowReadArea( read );
+		}
+
 		R_GPUTimerBegin( GPU_GLOW );
 
 		if ( R_PostFXGlowBegin() ) {
@@ -1080,7 +1114,7 @@ const void	*RB_DrawSurfs( const void *data ) {
 			g_bRenderGlowingObjects = true;
 			RB_RenderDrawSurfList( cmd->drawSurfs, cmd->numDrawSurfs );
 			g_bRenderGlowingObjects = false;
-			R_PostFXGlowObjectsDone();
+			R_PostFXGlowObjectsDone( rect ? read : NULL );
 
 			const int oldViewWidth = backEnd.viewParms.viewportWidth;
 			const int oldViewHeight = backEnd.viewParms.viewportHeight;
@@ -1092,6 +1126,9 @@ const void	*RB_DrawSurfs( const void *data ) {
 
 			R_PostFXGlowEnd();
 			SetViewportAndScissor();
+			if ( rect ) {
+				qglScissor( rect[0], rect[1], rect[2], rect[3] );
+			}
 			if ( r_DynamicGlow->integer == 2 ) {
 				// debugging: the glow alone
 				qglClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
@@ -1107,11 +1144,18 @@ const void	*RB_DrawSurfs( const void *data ) {
 			qglDisable( GL_TEXTURE_2D );
 			qglEnable( GL_TEXTURE_RECTANGLE_ARB );
 			qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, tr.sceneImage );
-			R_PostFXCopyFrame( glConfig.vidWidth, glConfig.vidHeight );
+			if ( rect ) {
+				R_PostFXCopyFrameArea( rect[0], rect[1], rect[2], rect[3] );
+			} else {
+				R_PostFXCopyFrame( glConfig.vidWidth, glConfig.vidHeight );
+			}
 			qglDisable( GL_TEXTURE_RECTANGLE_ARB );
 			qglEnable( GL_TEXTURE_2D );
 
 			// Just clear colors, but leave the depth buffer intact so we can 'share' it.
+			if ( rect ) {
+				qglScissor( read[0], read[1], read[2], read[3] );
+			}
 			qglClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
 			qglClear( GL_COLOR_BUFFER_BIT );
 
@@ -1131,7 +1175,13 @@ const void	*RB_DrawSurfs( const void *data ) {
 			qglDisable( GL_TEXTURE_2D );
 			qglEnable( GL_TEXTURE_RECTANGLE_ARB );
 			qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, tr.screenGlow );
-			R_PostFXCopyFrame( glConfig.vidWidth, glConfig.vidHeight );
+			if ( rect ) {
+				// the scissor limits the resolve of a multisampled target
+				qglScissor( read[0], read[1], read[2], read[3] );
+				R_PostFXCopyFrameArea( read[0], read[1], read[2], read[3] );
+			} else {
+				R_PostFXCopyFrame( glConfig.vidWidth, glConfig.vidHeight );
+			}
 			qglDisable( GL_TEXTURE_RECTANGLE_ARB );
 			qglEnable( GL_TEXTURE_2D );
 
@@ -1157,11 +1207,16 @@ const void	*RB_DrawSurfs( const void *data ) {
 			backEnd.viewParms.viewportWidth = oldViewWidth;
 			backEnd.viewParms.viewportHeight = oldViewHeight;
 			SetViewportAndScissor();
+			if ( rect ) {
+				qglScissor( rect[0], rect[1], rect[2], rect[3] );
+			}
 			qglClear( GL_COLOR_BUFFER_BIT );
 
 			// Draw the glow additively over the screen.
 			RB_DrawGlowOverlay( qtrue );
-
+			if ( rect ) {
+				SetViewportAndScissor();
+			}
 		}
 
 		R_GPUTimerEnd( GPU_GLOW );
@@ -1193,6 +1248,7 @@ const void	*RB_DrawBuffer( const void *data ) {
 	cmd = (const drawBufferCommand_t *)data;
 
 	R_GPUTimerFrameBegin();
+	backEnd.portalViewDrawn = qfalse;
 
 	// r_fbo: draw into the offscreen target instead of the back buffer
 	if ( !R_PostFXBindScene( (GLenum)cmd->buffer ) ) {
@@ -1649,6 +1705,86 @@ void EndPixelShader()
 // reason it acts different on radeon! It's against the spec!).
 extern bool g_bTextureRectangleHack;
 
+typedef struct {
+	int		passes;
+	float	offsetScale;	// of the first pass's texel offset, 0.1
+	float	delta;			// added to the texel offset at each pass
+	float	intensity;
+} glowBlur_t;
+
+// The blur passes of the dynamic glow.
+// The automatic glow size (glowRadiusScale above 1) widens the blur with
+// more passes, not wider ones: offsets near whole texels make the
+// bilinear taps comb-like and stripe thin glows. Each pass sums the taps
+// with weight r_DynamicGlowIntensity in all, so that gain is spread over
+// the passes to keep the glow as bright.
+// (below 1, at low resolutions, narrower offsets are fine)
+static void RB_GlowBlurParams( qboolean offscreen, glowBlur_t *b )
+{
+	const int basePasses = r_DynamicGlowPasses->integer;
+
+	b->offsetScale = MIN( tr.glowRadiusScale, 1.0f );
+	b->delta = r_DynamicGlowDelta->value * b->offsetScale;
+	b->passes = basePasses;
+	b->intensity = r_DynamicGlowIntensity->value;
+
+	if ( tr.glowRadiusScale > 1.0f && basePasses > 0 ) {
+		const float fDelta = b->delta;
+		float target = 0.0f, spread = 0.0f;
+		int iBlurPasses;
+
+		// the variance of the blur grows with the sum of the squared offsets
+		for ( int i = 0; i < basePasses; i++ ) {
+			target += ( 0.1f + i * fDelta ) * ( 0.1f + i * fDelta );
+		}
+		target *= tr.glowRadiusScale * tr.glowRadiusScale;
+		for ( iBlurPasses = 0; spread < target && iBlurPasses < MAX_GLOW_PASSES; iBlurPasses++ ) {
+			spread += ( 0.1f + iBlurPasses * fDelta ) * ( 0.1f + iBlurPasses * fDelta );
+		}
+		b->passes = MAX( iBlurPasses, basePasses );
+		b->intensity = powf( b->intensity, basePasses / (float)b->passes );
+	}
+	if ( offscreen && b->passes < 1 ) {
+		// r_fbo: only the passes write tr.blurImage, which the overlay adds;
+		// without one it would keep an older glow on screen
+		b->passes = 1;
+	}
+}
+
+/*
+=============
+RB_GlowReadArea
+
+What the glow of a mirror or portal view reads to be right inside the
+rectangle of its portal surface (viewParms.portalRect): the rectangle and,
+around it, as far as the blur spreads a glowing pixel, within the view.
+Each blur pass after the first one reaches its texel offset and one
+bilinear texel further in the glow buffer, the first pass and the overlay
+one texel each.
+=============
+*/
+static void RB_GlowReadArea( int area[4] )
+{
+	const int	*rect = backEnd.viewParms.portalRect;
+	const int	vx = backEnd.viewParms.viewportX, vy = backEnd.viewParms.viewportY;
+	const int	vw = backEnd.viewParms.viewportWidth, vh = backEnd.viewParms.viewportHeight;
+	glowBlur_t	b;
+	float		texels = 2.0f;
+
+	RB_GlowBlurParams( qtrue, &b );
+	for ( int i = 1; i < b.passes; i++ ) {
+		texels += fabsf( 0.1f * b.offsetScale + i * b.delta ) + 1.0f;
+	}
+	// with the texture rectangle hack the passes don't read in glow texels
+	const int mx = g_bTextureRectangleHack ? vw : (int)ceilf( texels * glConfig.vidWidth / MAX( tr.glowWidth, 1 ) );
+	const int my = g_bTextureRectangleHack ? vh : (int)ceilf( texels * glConfig.vidHeight / MAX( tr.glowHeight, 1 ) );
+
+	area[0] = MAX( rect[0] - mx, vx );
+	area[1] = MAX( rect[1] - my, vy );
+	area[2] = MIN( rect[0] + rect[2] + mx, vx + vw ) - area[0];
+	area[3] = MIN( rect[1] + rect[3] + my, vy + vh ) - area[1];
+}
+
 static void RB_BlurGlowTexture( qboolean offscreen )
 {
 	qglDisable (GL_CLIP_PLANE0);
@@ -1670,37 +1806,14 @@ static void RB_BlurGlowTexture( qboolean offscreen )
 	// Setup vertex and pixel programs.
 	/////////////////////////////////////////////////////////
 
-	// The automatic glow size (glowRadiusScale above 1) widens the blur with
-	// more passes, not wider ones: offsets near whole texels make the
-	// bilinear taps comb-like and stripe thin glows. Each pass sums the taps
-	// with weight r_DynamicGlowIntensity in all, so that gain is spread over
-	// the passes to keep the glow as bright.
-	// (below 1, at low resolutions, narrower offsets are fine)
-	const float fOffsetScale = MIN( tr.glowRadiusScale, 1.0f );
-	const int basePasses = r_DynamicGlowPasses->integer;
-	const float fDelta = r_DynamicGlowDelta->value * fOffsetScale;
-	int iBlurPasses = basePasses;
-	float fIntensity = r_DynamicGlowIntensity->value;
+	glowBlur_t blur;
 
-	if ( tr.glowRadiusScale > 1.0f && basePasses > 0 ) {
-		float target = 0.0f, spread = 0.0f;
+	RB_GlowBlurParams( offscreen, &blur );
 
-		// the variance of the blur grows with the sum of the squared offsets
-		for ( int i = 0; i < basePasses; i++ ) {
-			target += ( 0.1f + i * fDelta ) * ( 0.1f + i * fDelta );
-		}
-		target *= tr.glowRadiusScale * tr.glowRadiusScale;
-		for ( iBlurPasses = 0; spread < target && iBlurPasses < MAX_GLOW_PASSES; iBlurPasses++ ) {
-			spread += ( 0.1f + iBlurPasses * fDelta ) * ( 0.1f + iBlurPasses * fDelta );
-		}
-		iBlurPasses = MAX( iBlurPasses, basePasses );
-		fIntensity = powf( fIntensity, basePasses / (float)iBlurPasses );
-	}
-	if ( offscreen && iBlurPasses < 1 ) {
-		// r_fbo: only the passes write tr.blurImage, which the overlay adds;
-		// without one it would keep an older glow on screen
-		iBlurPasses = 1;
-	}
+	const float fOffsetScale = blur.offsetScale;
+	const float fDelta = blur.delta;
+	const int iBlurPasses = blur.passes;
+	const float fIntensity = blur.intensity;
 
 	// NOTE: The 0.25 is because we're blending 4 textures (so = 1.0) and we want a relatively normalized pixel
 	// intensity distribution, but this won't happen anyways if intensity is higher than 1.0.

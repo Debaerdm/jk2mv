@@ -607,6 +607,8 @@ typedef struct {
 	int			frameSceneNum;		// copied from tr.frameSceneNum
 	int			frameCount;			// copied from tr.frameCount
 	cplane_t	portalPlane;		// clip anything behind this if mirroring
+	int			portalRect[4];		// isPortal: x, y, width, height of the portal surface in the viewport
+	qboolean	hasGlow;			// a surface of the view has a glow stage (dynamic glow pass)
 	int			viewportX, viewportY, viewportWidth, viewportHeight;
 	float		fovX, fovY;
 	float		projectionMatrix[16];
@@ -1023,6 +1025,9 @@ typedef struct {
 	};
 	qboolean	vertexes2D;		// shader needs to be finished
 	trRefEntity_t	entity2D;	// currentEntity will point at this when doing 2D rendering
+
+	qboolean	portalViewDrawn;	// the last view drawn was a mirror or portal view
+	qboolean	overPortalView;		// this view shows that one through its portal surface
 } backEndState_t;
 
 /*
@@ -1567,8 +1572,9 @@ void		RE_SetFrameClock( float gameFraction, float frameMsec );
 qboolean	R_PostFXBindScene( GLenum buffer );
 qboolean	R_PostFXPending( void );
 void		R_PostFXCopyFrame( int width, int height );
+void		R_PostFXCopyFrameArea( int x, int y, int width, int height );
 qboolean	R_PostFXGlowBegin( void );
-void		R_PostFXGlowObjectsDone( void );
+void		R_PostFXGlowObjectsDone( const int *area );
 GLuint		R_PostFXGlowBlurTarget( int pass, int passes );
 void		R_PostFXGlowEnd( void );
 float		R_PostFXMotionBlend( const trRefdef_t *refdef );

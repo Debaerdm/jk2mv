@@ -2,6 +2,9 @@
 
 #include "tr_local.h"
 #include "../ghoul2/G2_local.h"
+#ifndef DEDICATED
+#include "tr_portalrect.h"
+#endif
 
 trGlobals_t		tr;
 
@@ -830,19 +833,24 @@ static qboolean IsMirror( const drawSurf_t *drawSurf, int entityNum )
 /*
 ** SurfIsOffscreen
 **
-** Determines if a surface is completely offscreen.
+** Determines if a surface is completely offscreen. If not, portalRect gets
+** the rectangle of the view it covers (R_PortalScreenRect).
 */
-static qboolean SurfIsOffscreen( const drawSurf_t *drawSurf, vec4_t clipDest[128] ) {
+static qboolean SurfIsOffscreen( const drawSurf_t *drawSurf, int portalRect[4] ) {
 	float shortest = 100000000;
 	int entityNum;
 	int numTriangles;
 	shader_t *shader;
 	int		fogNum;
 	int dlighted;
-	vec4_t clip, eye;
+	vec4_t clip[128], eye;
 	int i;
 	unsigned int pointOr = 0;
 	unsigned int pointAnd = (unsigned int)~0;
+	const int viewport[4] = { tr.viewParms.viewportX, tr.viewParms.viewportY,
+		tr.viewParms.viewportWidth, tr.viewParms.viewportHeight };
+
+	Com_Memcpy( portalRect, viewport, sizeof( viewport ) );
 
 	if ( glConfig.smpActive ) {		// FIXME!  we can't do RB_BeginSurface/RB_EndSurface stuff with smp!
 		return qfalse;
@@ -854,20 +862,23 @@ static qboolean SurfIsOffscreen( const drawSurf_t *drawSurf, vec4_t clipDest[128
 	RB_BeginSurface( shader, fogNum );
 	rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
 	assert( tess.numVertexes < 128 );
+	if ( tess.numVertexes > (int)ARRAY_LEN( clip ) ) {
+		return qfalse;
+	}
 	for ( i = 0; i < tess.numVertexes; i++ )
 	{
 		int j;
 		unsigned int pointFlags = 0;
 
-		R_TransformModelToClip( tess.xyz[i], tr.ori.modelMatrix, tr.viewParms.projectionMatrix, eye, clip );
+		R_TransformModelToClip( tess.xyz[i], tr.ori.modelMatrix, tr.viewParms.projectionMatrix, eye, clip[i] );
 
 		for ( j = 0; j < 3; j++ )
 		{
-			if ( clip[j] >= clip[3] )
+			if ( clip[i][j] >= clip[i][3] )
 			{
 				pointFlags |= (1 << (j*2));
 			}
-			else if ( clip[j] <= -clip[3] )
+			else if ( clip[i][j] <= -clip[i][3] )
 			{
 				pointFlags |= ( 1 << (j*2+1));
 			}
@@ -880,6 +891,13 @@ static qboolean SurfIsOffscreen( const drawSurf_t *drawSurf, vec4_t clipDest[128
 	if ( pointAnd )
 	{
 		return qtrue;
+	}
+
+	// where it is in the view; the whole view for a surface of an entity,
+	// whose vertices are in its own space here
+	if ( entityNum == REFENTITYNUM_WORLD && !R_PortalScreenRect( (const float (*)[4])clip, tess.numVertexes,
+		tess.indexes, tess.numIndexes, viewport, portalRect ) ) {
+		Com_Memcpy( portalRect, viewport, sizeof( viewport ) );
 	}
 
 	// determine if this surface is backfaced and also determine the distance
@@ -937,7 +955,7 @@ Returns qtrue if another view has been rendered
 ========================
 */
 qboolean R_MirrorViewBySurface (drawSurf_t *drawSurf, int entityNum) {
-	vec4_t			clipDest[128];
+	int				portalRect[4];
 	viewParms_t		newParms;
 	viewParms_t		oldParms;
 	orientation_t	surface, camera;
@@ -953,7 +971,7 @@ qboolean R_MirrorViewBySurface (drawSurf_t *drawSurf, int entityNum) {
 	}
 
 	// trivially reject portal/mirror
-	if ( SurfIsOffscreen( drawSurf, clipDest ) ) {
+	if ( SurfIsOffscreen( drawSurf, portalRect ) ) {
 		return qfalse;
 	}
 
@@ -962,6 +980,9 @@ qboolean R_MirrorViewBySurface (drawSurf_t *drawSurf, int entityNum) {
 
 	newParms = tr.viewParms;
 	newParms.isPortal = qtrue;
+	// the dynamic glow of the view only shows there
+	Com_Memcpy( newParms.portalRect, portalRect, sizeof( portalRect ) );
+	newParms.hasGlow = qfalse;	// its own surfaces tell
 	if ( !R_GetPortalOrientations( drawSurf, entityNum, &surface, &camera,
 		newParms.pvsOrigin, &newParms.isMirror ) ) {
 		return qfalse;		// bad portal, no portalentity
@@ -1084,6 +1105,11 @@ void R_AddDrawSurf( surfaceType_t *surface, shader_t *shader,
 		| tr.shiftedEntityNum | ( fogIndex << QSORT_FOGNUM_SHIFT ) | (int)dlightMap;
 	tr.refdef.drawSurfs[index].surface = surface;
 	tr.refdef.numDrawSurfs++;
+
+	// the view needs a dynamic glow pass
+	if ( shader->hasGlow ) {
+		tr.viewParms.hasGlow = qtrue;
+	}
 }
 
 /*
