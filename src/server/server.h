@@ -13,6 +13,7 @@
 
 #include "../api/mvapi.h"
 
+#include "sv_fragments.h"
 #include "sv_snapshot_ring.h"
 #include "sv_stats.h"
 #include "sv_usercmd_rate.h"
@@ -163,6 +164,7 @@ typedef struct client_s {
 	int				lastConnectTime;	// svs.time when connection started
 	int				nextSnapshotTime;	// send another snapshot when svs.time >= nextSnapshotTime
 	qboolean		rateDelayed;		// true if nextSnapshotTime was set based on rate instead of snapshotMsec
+	fragmentPacer_t	fragmentPacer;		// when the rate lets the next fragment go (sv_fastFragments)
 	int				timeoutCount;		// must timeout a few frames in a row so debugging doesn't break
 	clientSnapshot_t	frames[PACKET_BACKUP];	// updates can be delta'd from here
 	int				ping;
@@ -286,6 +288,7 @@ extern	cvar_t	*sv_pingFix;
 extern	cvar_t	*sv_autoWhitelist;
 extern	cvar_t	*sv_autoRecord;
 extern	cvar_t	*sv_dynamicSnapshots;
+extern	cvar_t	*sv_fastFragments;
 extern	cvar_t	*sv_snapshotEntityBudget;
 extern	cvar_t	*sv_statsLog;
 extern	cvar_t	*sv_benchBotSnapshots;

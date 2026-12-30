@@ -1010,6 +1010,7 @@ void SV_Init( void );
 void SV_Shutdown( char *finalmsg );
 int SV_FrameMsec();
 void SV_Frame( int msec );
+int SV_SendQueuedFragments( void );
 void SV_PacketEvent( netadr_t from, msg_t *msg );
 qboolean SV_GameCommand( void );
 

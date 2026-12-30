@@ -75,6 +75,18 @@ add_jk2mv_test(test_sv_usercmd_rate
   ${CMAKE_SOURCE_DIR}/src/server/sv_usercmd_rate.cpp
 )
 
+# fragments of large messages at the client's rate (the real pacing and
+# netchan sources)
+add_jk2mv_test(test_sv_fragments
+  test_sv_fragments.cpp
+  ${CMAKE_SOURCE_DIR}/src/server/sv_fragments.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/net_chan.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/msg.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/huffman.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/q_shared.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/q_math.cpp
+)
+
 # ==============================================================================
 # Phase 4: Snapshot System (5 test files)
 # ==============================================================================
@@ -214,6 +226,7 @@ add_jk2mv_test(test_sv_stats
 add_jk2mv_test(test_sv_snapshot_bench
   test_sv_snapshot_bench.cpp
   ${CMAKE_SOURCE_DIR}/src/server/sv_snapshot.cpp
+  ${CMAKE_SOURCE_DIR}/src/server/sv_fragments.cpp
   ${CMAKE_SOURCE_DIR}/src/server/sv_stats.cpp
   ${CMAKE_SOURCE_DIR}/src/qcommon/msg.cpp
   ${CMAKE_SOURCE_DIR}/src/qcommon/huffman.cpp

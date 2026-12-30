@@ -90,6 +90,7 @@ if (BuildMVMP OR BuildMVDED)
 
 	set(MVMPDEDServerFiles
 		"server/server.h"
+		"server/sv_fragments.h"
 		"server/sv_usercmd_rate.h"
 
 		"server/sv_bot.cpp"
@@ -97,6 +98,7 @@ if (BuildMVMP OR BuildMVDED)
 		"server/sv_client.cpp"
 		"server/sv_demo.cpp"
 		"server/sv_demo_writer.cpp"
+		"server/sv_fragments.cpp"
 		"server/sv_game.cpp"
 		"server/sv_init.cpp"
 		"server/sv_main.cpp"

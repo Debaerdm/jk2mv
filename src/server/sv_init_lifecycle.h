@@ -111,6 +111,7 @@ void SV_Init (void) {
 	sv_autoWhitelist = Cvar_Get("sv_autoWhitelist", "1", CVAR_ARCHIVE | CVAR_GLOBAL);
 	sv_autoRecord = Cvar_Get("sv_autoRecord", "0", CVAR_ARCHIVE);
 	sv_dynamicSnapshots = Cvar_Get("sv_dynamicSnapshots", "1", CVAR_ARCHIVE);
+	sv_fastFragments = Cvar_Get("sv_fastFragments", "1", CVAR_ARCHIVE);
 	sv_snapshotEntityBudget = Cvar_Get("sv_snapshotEntityBudget", XSTRING(SNAPSHOT_ENTITY_BUDGET_DEFAULT), CVAR_ARCHIVE | CVAR_LATCH);
 	sv_statsLog = Cvar_Get("sv_statsLog", "0", CVAR_TEMP);
 	sv_benchBotSnapshots = Cvar_Get("sv_benchBotSnapshots", "0", CVAR_TEMP);

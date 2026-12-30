@@ -56,6 +56,11 @@ void SV_SendMessageToClient( msg_t *msg, client_t *client ) {
 	// send the datagram
 	SV_Netchan_Transmit( client, msg );
 
+	// the other fragments of a large message follow at the client's rate
+	if ( sv_fastFragments->integer ) {
+		SV_FragmentsStarted( &client->netchan, &client->fragmentPacer, SV_ClientRate( client ), Sys_Microseconds() );
+	}
+
 	// set nextSnapshotTime based on rate and requested number of updates
 
 	// local clients get snapshots every frame
@@ -312,12 +317,20 @@ void SV_SendClientMessages( void ) {
 			continue;		// not connected
 		}
 
+		// the rest of a large message leaves at the client's rate, here and
+		// between frames (SV_SendQueuedFragments). The next message waits for
+		// its last fragment and the time the rate gives it.
+		if ( sv_fastFragments->integer &&
+			SV_FragmentsHoldNextMessage( &c->netchan, &c->fragmentPacer, SV_ClientRate( c ), Sys_Microseconds() ) ) {
+			continue;
+		}
+
 		if ( svs.time < c->nextSnapshotTime ) {
 			continue;		// not time yet
 		}
 
 		// send additional message fragments if the last message
-		// was too large to send at once
+		// was too large to send at once (sv_fastFragments 0)
 		if ( c->netchan.unsentFragments ) {
 			c->nextSnapshotTime = svs.time +
 				SV_RateMsec( c, c->netchan.unsentLength - c->netchan.unsentFragmentStart );
@@ -336,6 +349,42 @@ void SV_SendClientMessages( void ) {
 	if ( sv.vmPlayerSnapshots ) {
 		VM_Call( gvm, GAME_MVAPI_PLAYERSNAPSHOT, -1 );
 	}
+}
+
+/*
+=======================
+SV_SendQueuedFragments
+
+Sends the fragments of large messages that the clients' rates allow now.
+Com_Frame calls it while it waits for the next frame and sleeps no longer
+than the milliseconds it returns, until the next fragment is due; -1 when
+none waits.
+=======================
+*/
+int SV_SendQueuedFragments( void ) {
+	int			i;
+	client_t	*c;
+	int64_t		next = -1;
+
+	if ( !com_sv_running || !com_sv_running->integer || !svs.clients ||
+		!sv_fastFragments || !sv_fastFragments->integer ) {
+		return -1;
+	}
+
+	for ( i = 0, c = svs.clients ; i < sv_maxclients->integer ; i++, c++ ) {
+		int64_t		wait;
+
+		if ( !c->state || !c->netchan.unsentFragments ) {
+			continue;
+		}
+
+		wait = SV_SendDueFragments( &c->netchan, &c->fragmentPacer, SV_ClientRate( c ), Sys_Microseconds() );
+		if ( wait >= 0 && ( next < 0 || wait < next ) ) {
+			next = wait;
+		}
+	}
+
+	return next < 0 ? -1 : SV_FragmentWaitMsec( next );
 }
 
 #endif // SV_SNAPSHOT_SENDER_H

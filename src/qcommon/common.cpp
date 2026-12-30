@@ -2954,11 +2954,21 @@ void Com_Frame( void ) {
 
 	timeVal = Com_TimeVal(minMsec);
 	do {
+		int sleepMsec, fragmentMsec;
+
 		// Busy sleep the last millisecond for better timeout precision
 		if (com_busyWait->integer || timeVal < 1)
-			NET_Sleep(0);
+			sleepMsec = 0;
 		else
-			NET_Sleep(timeVal - 1);
+			sleepMsec = timeVal - 1;
+
+		// the server sends the fragments of large messages as soon as the
+		// clients' rates allow, and wakes up for the next one
+		fragmentMsec = SV_SendQueuedFragments();
+		if (fragmentMsec >= 0 && fragmentMsec < sleepMsec)
+			sleepMsec = fragmentMsec;
+
+		NET_Sleep(sleepMsec);
 	} while ((timeVal = Com_TimeVal(minMsec)) != 0);
 
 	// make sure mouse and joystick are only called once a frame

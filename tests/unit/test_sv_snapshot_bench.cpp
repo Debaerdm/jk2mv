@@ -31,15 +31,17 @@ svStats_t		svStats;
 vm_t			*gvm = NULL;
 qboolean		mvStructConversionDisabled = qfalse;
 
-static cvar_t	padPacketsCvar, dynamicSnapshotsCvar, pingFixCvar, maxclientsCvar, benchCvar;
+static cvar_t	padPacketsCvar, dynamicSnapshotsCvar, pingFixCvar, maxclientsCvar, benchCvar, fastFragmentsCvar;
 static cvar_t	shownetCvar, debugMessageCvar;
 cvar_t	*sv_padPackets = &padPacketsCvar;
 cvar_t	*sv_dynamicSnapshots = &dynamicSnapshotsCvar;
 cvar_t	*sv_pingFix = &pingFixCvar;
+cvar_t	*sv_fastFragments = &fastFragmentsCvar;
 cvar_t	*sv_maxclients = &maxclientsCvar;
 cvar_t	*sv_benchBotSnapshots = &benchCvar;
 cvar_t	*cl_shownet = &shownetCvar;
 cvar_t	*com_debugMessage = &debugMessageCvar;
+cvar_t	*com_sv_running = NULL;
 
 void QDECL Com_Printf( const char *, ... ) {
 }
@@ -189,6 +191,10 @@ void SV_Netchan_TransmitNextFragment( netchan_t * ) {
 	throw std::runtime_error( "SV_Netchan_TransmitNextFragment" );
 }
 
+void Netchan_TransmitNextFragment( netchan_t * ) {
+	throw std::runtime_error( "Netchan_TransmitNextFragment" );
+}
+
 void SV_DemoClientSnapshot( client_t * ) {
 }
 
@@ -252,6 +258,7 @@ static void ResetServer() {
 	maxclientsCvar.integer = 8;
 	benchCvar.integer = 0;
 	dynamicSnapshotsCvar.integer = 1;
+	fastFragmentsCvar.integer = 1;
 	pingFixCvar.integer = 1;
 	padPacketsCvar.integer = 0;
 	clientSnaps = 20;

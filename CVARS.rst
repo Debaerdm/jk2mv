@@ -941,6 +941,27 @@ Server-Side
 
 ..
 
+:Name: sv_fastFragments
+:Values: "0", "1"
+:Default: "1"
+:Description:
+   A message of 1300 bytes or more leaves in fragments of up to 1300 bytes:
+   the gamestate a client gets when it connects and at each map change, a
+   big snapshot (many players in view, ``cl_nodelta``, a client that lost
+   its delta base), download blocks. With 1, the server sends each fragment
+   as soon as the client's rate allows, between server frames too, and the
+   next snapshot once the rate has given the last fragment its time. With
+   0, it sends one fragment per server frame at most, and the second
+   fragment of a gamestate up to a second after the first, as 1.04 servers
+   do. The packets are the same either way, so every client puts them
+   together, and a message under 1300 bytes leaves as before. With 31 bots
+   on ffa_bespin at sv_fps 20, the gamestate (7.6 KB in 6 fragments) took
+   75 ms instead of 1.2 s at rate 90000 and 270 ms instead of 1.4 s at rate
+   25000, and a client at rate 90000 that gets 2 KB snapshots got 20 a
+   second instead of 10. ``tests/net/netchan_timing.py`` measures it.
+
+..
+
 :Name: sv_floodProtect
 :Values: Integer >= 0
 :Default: "3"
