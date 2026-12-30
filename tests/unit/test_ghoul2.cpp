@@ -19,6 +19,12 @@
 //    `if (!boneUsedList)` guard of the unsquash loops must stay dead), and
 //    TwoInstancesOneFrame two instances of one model that a cache keyed on
 //    the model alone would mix up;
+//  - the Cache* scenes change, between two builds or frames, what one of the
+//    FE-3 caches depends on (time and frames, bone overrides, surface
+//    overrides and bolts, skins, the model of a slot, the model registry, a
+//    copied instance, several views of a frame); their reference values were
+//    recorded on the code before the caches, and each runs a second time with
+//    every cache emptied before each step, which must give the same bits;
 //  - G2_DUMP_DIR=<dir> writes every hashed value to <dir>/<name>.txt: dump
 //    before and after a change and diff the folders to find what moved;
 //  - only a change meant to alter results may update a value, and its commit
@@ -33,6 +39,7 @@
 #include "ghoul2_harness.h"
 
 #include <algorithm>
+#include <map>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -58,6 +65,9 @@ const Golden kGoldens[] = {
 	{ "files/models/test/g2char.glm", 0xd93524f0502a7eaaULL },
 	{ "files/models/test/g2prop.gla", 0x6f1afabeffa018e8ULL },
 	{ "files/models/test/g2prop.glm", 0x431cbbfd42db9395ULL },
+	{ "files/models/test/g2char2.gla", 0x467016bd5d7e9fbbULL },
+	{ "files/models/test/g2char2.glm", 0x456d7fd61d734464ULL },
+	{ "files/models/test/g2char3.glm", 0x5f1e968b8f0e6b89ULL },
 
 	// kernels
 	{ "kernel/multiply_3x4", 0xceb841ad22f894c9ULL },
@@ -134,6 +144,45 @@ const Golden kGoldens[] = {
 
 	// collision
 	{ "collision", 0x24adb185bddd584fULL },
+
+	// FE-3 caches: scenes that change what the caches depend on, recorded on
+	// the code before the caches (the same digests with every cache emptied
+	// before each step are checked too)
+	{ "cache/frames/bones", 0xde40152932908b6dULL },
+	{ "cache/frames/render/draw", 0x1bd438f11677ec95ULL },
+	{ "cache/frames/render/skin/scalar", 0x33f8f0b9ae6355a3ULL },
+	{ "cache/frames/render/skin/sse2", 0xf276115da1dff549ULL },
+	{ "cache/overrides/bones", 0x604db6c8c1975a1bULL },
+	{ "cache/overrides/bolts", 0xb33380b6c8025b31ULL },
+	{ "cache/overrides/world", 0x857492d9a034eadcULL },
+	{ "cache/surfaces/bones", 0xb3399484c54bf2ebULL },
+	{ "cache/surfaces/bolts", 0x8c1c735e2cfc18a5ULL },
+	{ "cache/surfaces/world", 0x8f5c727375ea3d69ULL },
+	{ "cache/surfaces/render/draw", 0xa5d9a4f85c2ae2fcULL },
+	{ "cache/surfaces/render/skin/scalar", 0x144d5954987cd412ULL },
+	{ "cache/surfaces/render/skin/sse2", 0xc2e0b2a289ff131eULL },
+	{ "cache/models/bones", 0x452ff2cdfb04211eULL },
+	{ "cache/models/render/draw", 0xfdc5f30779052fb7ULL },
+	{ "cache/models/render/skin/scalar", 0xd5f69f3f807a32daULL },
+	{ "cache/models/render/skin/sse2", 0xc10951dd9f6e9b5cULL },
+	{ "cache/modelkeys/bones", 0x84ca8b5e293cd0f5ULL },
+	{ "cache/modelkeys/bolts", 0x8d1e316ea876e709ULL },
+	{ "cache/modelkeys/render/draw", 0x4166e8b88db7b064ULL },
+	{ "cache/modelkeys/render/skin/scalar", 0xbd2caad27f661777ULL },
+	{ "cache/modelkeys/render/skin/sse2", 0x6764ea172313de83ULL },
+	{ "cache/registry/bones", 0xdf6f0230c2344b3eULL },
+	{ "cache/registry/bolts", 0xc3bd49b794ca0c31ULL },
+	{ "cache/registry/world", 0xb905c3541a50b3a1ULL },
+	{ "cache/copy/bones", 0x3489859267932121ULL },
+	{ "cache/copy/bolts", 0x764875211e6dd49fULL },
+	{ "cache/copy/render/draw", 0x02ea67498545fc45ULL },
+	{ "cache/copy/render/skin/scalar", 0xae776303ad055c66ULL },
+	{ "cache/copy/render/skin/sse2", 0x0fad1fdc43d78807ULL },
+	{ "cache/views/bones", 0xb29b9b445d6fbedeULL },
+	{ "cache/views/bolts", 0xc9034346d45a27deULL },
+	{ "cache/views/render/draw", 0xb4917ded3b16aec9ULL },
+	{ "cache/views/render/skin/scalar", 0xb2fece828740266bULL },
+	{ "cache/views/render/skin/sse2", 0x08fca717a5dda4bfULL },
 
 	// Kyle from the retail assets0.pk3 (checked when its files match)
 	{ "retail/files/models/players/kyle/model.glm", 0x3a2a9e659aab99d7ULL },
@@ -299,15 +348,85 @@ bool RecordLess( const CollisionRecord_t *a, const CollisionRecord_t *b ) {
 class Ghoul2Reference : public ::testing::Test {
 protected:
 	g2handle_t	handle;
-	g2t::Bolts	bolts;
 	g2handle_t	handle2;	// a second instance, for the scenes that draw two
+	g2t::Bolts	bolts;
 	g2t::Bolts	bolts2;
+	// the FE-3 cache tests (see "caches" below): no cache kept from a step to
+	// the next
+	bool		emptyCaches;
+	std::map<std::string, unsigned long long> cachedRun;
 
 	void SetUp() {
 		g2t::Init();
 		g2t::AddSyntheticModels();
 		handle = 0;
 		handle2 = 0;
+		emptyCaches = false;
+	}
+
+	// Before each step of a scene (skeleton build, frame): in the second run
+	// of a cache test, every cache of the Ghoul2 code is emptied, so the step
+	// computes everything again, as the code did before the caches
+	void CacheStep( void ) {
+		if ( emptyCaches ) {
+			G2Cache_NewGeneration();
+		}
+	}
+
+	// A cache test runs its scene twice from the same start: first as the
+	// engine runs it, its caches kept from one step to the next (pass 0),
+	// then with every cache emptied before each step (pass 1)
+	void BeginCachePass( int pass ) {
+		if ( pass ) {
+			if ( handle2 ) {
+				G2API_CleanGhoul2Models( &handle2 );
+			}
+			if ( handle ) {
+				G2API_CleanGhoul2Models( &handle );
+			}
+			g2t::Init();
+			g2t::AddSyntheticModels();
+		}
+		bolts = g2t::Bolts();
+		bolts2 = g2t::Bolts();
+		emptyCaches = pass != 0;
+	}
+
+	// the name of a digest of a cache test: the second run dumps its values
+	// apart (G2_DUMP_DIR)
+	static std::string CacheDigestName( int pass, const char *name ) {
+		return pass ? std::string( name ) + "#uncached" : std::string( name );
+	}
+
+	// Steps of a cache test: a skeleton build at kT0 + each time, through
+	// G2_ConstructGhoulSkeleton, or through R_AddGhoulSurfaces on every third
+	// step, then the bones
+	void CacheBuilds( const int *times, int count, int &step, g2t::Digest &bones,
+					  g2t::Digest &draw, g2t::Digest &scalar, g2t::Digest &sse2 ) {
+		for ( int k = 0; k < count; k++, step++ ) {
+			const int t = kT0 + times[k];
+			if ( step % 3 == 2 ) {
+				RenderFrame( t, draw, scalar, sse2 );
+			} else {
+				tr.refdef.time = t;
+				BuildSkeleton( t );
+			}
+			g2t::HashBones( bones, G2() );
+		}
+	}
+
+	// The first run must give the reference value, the second the same bits
+	void CheckCacheDigest( int pass, const g2t::Digest &d ) {
+		if ( !pass ) {
+			ExpectGolden( d );
+			cachedRun[d.Name()] = d.Value();
+			return;
+		}
+		const std::string name = d.Name().substr( 0, d.Name().find( '#' ) );
+		ASSERT_TRUE( cachedRun.count( name ) ) << name;
+		EXPECT_EQ( cachedRun[name], d.Value() )
+			<< "\"" << name << "\" differs when no cache is kept from one step to the next: a cache gave a stale result.\n"
+			<< "Dump the values with G2_DUMP_DIR=<dir>: " << name << ".txt and " << d.Name() << ".txt.";
 	}
 
 	void TearDown() {
@@ -332,6 +451,7 @@ protected:
 	}
 
 	void BuildInstance( g2handle_t h, int bolt, int time, g2t::Digest *world ) {
+		CacheStep();
 		mdxaBone_t m;
 		ASSERT_TRUE( G2API_GetBoltMatrix( h, 0, bolt, &m, kNoAngles, kWorldOrigin, time, NULL, kNoScale ) );
 		EXPECT_EQ( time, ( *G2API_GetGhoul2Model( h ) )[0].mSkelFrameNum );
@@ -341,6 +461,7 @@ protected:
 	}
 
 	void BuildSkeleton( int time ) {
+		CacheStep();
 		G2_ConstructGhoulSkeleton( G2(), time, NULL, true, kNoAngles, vec3_origin, kNoScale, false );
 	}
 
@@ -378,6 +499,7 @@ protected:
 	}
 
 	void BeginFrame( int time ) {
+		CacheStep();
 		tr.refdef.time = time;
 		R_ResetRenderableSurfaces();
 		g2t::ClearDrawSurfs();
@@ -385,17 +507,22 @@ protected:
 
 	void AddEntities( const g2handle_t *handles, int numEntities, qhandle_t customShader, qhandle_t customSkin, int renderfx ) {
 		for ( int e = 0; e < numEntities; e++ ) {
-			trRefEntity_t ent;
-			memset( &ent, 0, sizeof( ent ) );
-			ent.e.ghoul2 = handles[e];
-			ent.e.radius = 64.0f;
-			ent.e.origin[0] = 256.0f + 128.0f * e;
-			ent.e.customShader = customShader;
-			ent.e.customSkin = customSkin;
-			ent.e.renderfx = renderfx;
-			R_AddGhoulSurfaces( &ent );
+			AddEntity( handles[e], e, customShader, customSkin, renderfx );
 		}
 		ASSERT_FALSE( g2t::drawSurfs.empty() );
+	}
+
+	// R_AddGhoulSurfaces for the entity number e of a frame
+	void AddEntity( g2handle_t h, int e, qhandle_t customShader, qhandle_t customSkin, int renderfx ) {
+		trRefEntity_t ent;
+		memset( &ent, 0, sizeof( ent ) );
+		ent.e.ghoul2 = h;
+		ent.e.radius = 64.0f;
+		ent.e.origin[0] = 256.0f + 128.0f * e;
+		ent.e.customShader = customShader;
+		ent.e.customSkin = customSkin;
+		ent.e.renderfx = renderfx;
+		R_AddGhoulSurfaces( &ent );
 	}
 
 	// RB_SurfaceGhoul for each draw surface, twice (the dynamic glow pass
@@ -457,10 +584,33 @@ protected:
 		EXPECT_EQ( 0, g2t::tessOverflows );
 	}
 
+	// A view of a frame: a mirror or a portal draws the entities again, in
+	// another LOD (what ProjectRadius gives), and the cgame can give an
+	// entity another skin or shader there
+	struct View {
+		float		projectedRadius;
+		qhandle_t	customShader;
+		qhandle_t	customSkin;
+	};
+
+	// One frame of several views of the same entities: the skeletons are built
+	// in the first one, the others draw them again at the same time
+	void RenderViews( const g2handle_t *handles, int numEntities, int time, const View *views, int numViews,
+					  g2t::Digest &draw, g2t::Digest &scalar, g2t::Digest &sse2 ) {
+		BeginFrame( time );
+		for ( int v = 0; v < numViews; v++ ) {
+			CacheStep();
+			g2t::projectedRadius = views[v].projectedRadius;
+			AddEntities( handles, numEntities, views[v].customShader, views[v].customSkin, 0 );
+		}
+		DrawSurfaces( g2t::drawSurfs, handles, numEntities, draw, scalar, sse2 );
+	}
+
 	// G2API_CollisionDetect, as the game traces a shot or a saber: the
 	// records in a canonical order (qsort is not stable), then the vertexes
 	// of the collision skinning. Returns the number of hits.
 	int Collide( int time, const vec3_t start, const vec3_t end, int useLod, float radius, g2t::Digest &d ) {
+		CacheStep();
 		CollisionRecord_t records[MAX_G2_COLLISIONS];
 		memset( records, 0, sizeof( records ) );
 		for ( int i = 0; i < MAX_G2_COLLISIONS; i++ ) {
@@ -518,7 +668,7 @@ protected:
 
 // The generator must give the same bytes everywhere, or no other value can hold
 TEST_F( Ghoul2Reference, SyntheticFilesAreIdenticalEverywhere ) {
-	const char *files[] = { g2t::kCharGLA, g2t::kCharGLM, g2t::kPropGLA, g2t::kPropGLM };
+	const char *files[] = { g2t::kCharGLA, g2t::kCharGLM, g2t::kPropGLA, g2t::kPropGLM, g2t::kChar2GLA, g2t::kChar2GLM, g2t::kChar3GLM };
 	for ( size_t i = 0; i < sizeof( files ) / sizeof( files[0] ); i++ ) {
 		g2t::Digest d( std::string( "files/" ) + files[i] );
 		HashFile( d, files[i] );
@@ -1092,6 +1242,514 @@ TEST_F( Ghoul2Reference, Collision ) {
 		EXPECT_GT( Collide( kT0 + 333, torsoStart, torsoEnd, useLod, 6.0f, d ), 0 );
 	}
 	ExpectGolden( d );
+}
+
+//
+// FE-3 caches: what the Ghoul2 code keeps from one skeleton build or frame to
+// the next (the used bone list and the bolt surfaces of a model, its
+// decompressed animation frames, the skin surface of each of its surfaces,
+// its model handle: see ghoul2_shared.h). Each scene changes what a cache
+// depends on between two of its steps, and runs twice (BeginCachePass): its
+// values must be the reference values, recorded on the code before the
+// caches, and stay the same bits when every cache is emptied before each step.
+//
+
+// The animation frames a build decompresses: builds again at the same time,
+// within one frame of the animation and across frames, back in time, around
+// the end of a loop; a reversed animation, a paused one, a blend (four frames
+// for each bone), new animations halfway
+TEST_F( Ghoul2Reference, CacheFramesAndTime ) {
+	static const int times[] = { 0, 0, 5, 16, 49, 50, 51, 120, 60, 60, 1960, 2016, 2033 };
+	static const int blendTimes[] = { 2050, 2066, 2083, 2100, 2116, 2200, 2349, 2351, 2400, 3000 };
+	static const int lastTimes[] = { 3000, 3016, 3033, 3100, 3150, 3151, 3300 };
+	for ( int pass = 0; pass < 2; pass++ ) {
+		BeginCachePass( pass );
+		// a client: with the bone smoothing, every build counts, even one at the same time
+		g2t::SetEngineCvars( true );
+		ASSERT_TRUE( g2t::CreateCharacter( &handle ) );
+		ASSERT_TRUE( G2API_SetBoneAnim( handle, 0, "model_root", 2, 40, BONE_ANIM_OVERRIDE_LOOP, 1.0f, kT0, -1, -1 ) );
+		ASSERT_TRUE( G2API_SetBoneAnim( handle, 0, "lower_lumbar", 30, 10, BONE_ANIM_OVERRIDE_LOOP, -0.6f, kT0, -1, -1 ) );
+		ASSERT_TRUE( G2API_SetBoneAnim( handle, 0, "lhumerus", 5, 25, BONE_ANIM_OVERRIDE_LOOP, 1.0f, kT0, -1, -1 ) );
+		ASSERT_TRUE( G2API_PauseBoneAnim( &G2()[0], "lhumerus", kT0 + 70 ) );
+		g2t::Digest bones( CacheDigestName( pass, "cache/frames/bones" ) );
+		g2t::Digest draw( CacheDigestName( pass, "cache/frames/render/draw" ) );
+		g2t::Digest scalar( CacheDigestName( pass, "cache/frames/render/skin/scalar" ) );
+		g2t::Digest sse2( CacheDigestName( pass, "cache/frames/render/skin/sse2" ) );
+
+		int step = 0;
+		CacheBuilds( times, (int)ARRAY_LEN( times ), step, bones, draw, scalar, sse2 );
+		// a new animation, blended with the old one for 300 ms
+		ASSERT_TRUE( G2API_SetBoneAnim( handle, 0, "model_root", 25, 45, BONE_ANIM_OVERRIDE_FREEZE | BONE_ANIM_BLEND, 1.0f, kT0 + 2050, -1, 300 ) );
+		CacheBuilds( blendTimes, (int)ARRAY_LEN( blendTimes ), step, bones, draw, scalar, sse2 );
+		// the paused animation goes on, the torso blends into another loop
+		ASSERT_TRUE( G2API_PauseBoneAnim( &G2()[0], "lhumerus", kT0 + 3000 ) );
+		ASSERT_TRUE( G2API_SetBoneAnim( handle, 0, "lower_lumbar", 12, 30, BONE_ANIM_OVERRIDE_LOOP | BONE_ANIM_BLEND, 1.5f, kT0 + 3000, 14.5f, 150 ) );
+		CacheBuilds( lastTimes, (int)ARRAY_LEN( lastTimes ), step, bones, draw, scalar, sse2 );
+
+		CheckCacheDigest( pass, bones );
+		CheckCacheDigest( pass, draw );
+		CheckCacheDigest( pass, scalar );
+#if id386 || idx64
+		CheckCacheDigest( pass, sse2 );
+#endif
+	}
+}
+
+// The bone list a build looks the override of each bone up in: overrides
+// added and changed, stopped (their entries freed, the list cut short) and
+// their entries taken by other bones, animations started and stopped on
+// bones of their own
+TEST_F( Ghoul2Reference, CacheBoneOverrides ) {
+	for ( int pass = 0; pass < 2; pass++ ) {
+		BeginCachePass( pass );
+		g2t::SetEngineCvars( true );
+		ASSERT_TRUE( g2t::CreateCharacter( &handle ) );
+		ASSERT_TRUE( g2t::AnimateCharacter( handle, kT0 ) );
+		ASSERT_TRUE( g2t::AddCharacterBolts( handle, &bolts, false ) );
+		g2t::Digest bones( CacheDigestName( pass, "cache/overrides/bones" ) );
+		g2t::Digest boltDigest( CacheDigestName( pass, "cache/overrides/bolts" ) );
+		g2t::Digest world( CacheDigestName( pass, "cache/overrides/world" ) );
+
+		int t = kT0;
+		for ( int k = 0; k < 8; k++ ) {
+			switch ( k ) {
+			case 1:
+				// another bone replaced, with a blend time, and the head turned
+				ASSERT_TRUE( G2API_SetBoneAngles( handle, 0, "lclavical", kNoAngles, BONE_ANGLES_REPLACE, POSITIVE_Z, NEGATIVE_Y, NEGATIVE_X, NULL, 100, t ) );
+				ASSERT_TRUE( G2API_SetBoneAnglesMatrix( &G2()[0], "cranium", g2t::RotationMatrix( 0.9, 0.2, 0.1, -0.1 ), BONE_ANGLES_POSTMULT, NULL, 0, t ) );
+				break;
+			case 2:
+				// angles stopped: their entries are freed
+				ASSERT_TRUE( G2API_StopBoneAngles( &G2()[0], "cranium" ) );
+				ASSERT_TRUE( G2API_StopBoneAngles( &G2()[0], "rhumerus" ) );
+				break;
+			case 3:
+				// animations of bones of their own take the freed entries
+				ASSERT_TRUE( G2API_SetBoneAnim( handle, 0, "rradius", 5, 20, BONE_ANIM_OVERRIDE_LOOP, 1.0f, t, -1, -1 ) );
+				ASSERT_TRUE( G2API_SetBoneAnim( handle, 0, "ltibia", 30, 40, BONE_ANIM_OVERRIDE_FREEZE, 2.0f, t, -1, -1 ) );
+				break;
+			case 5:
+				// the torso animation stopped, the root premultiplied by another matrix
+				ASSERT_TRUE( G2API_StopBoneAnim( &G2()[0], "lower_lumbar" ) );
+				ASSERT_TRUE( G2API_SetBoneAnglesMatrix( &G2()[0], "model_root", g2t::RotationMatrix( 0.98, 0.0, 0.15, 0.0 ), BONE_ANGLES_PREMULT, NULL, 0, t ) );
+				break;
+			case 6:
+				// the last entry freed: the list is cut short
+				ASSERT_TRUE( G2API_StopBoneAngles( &G2()[0], "lclavical" ) );
+				ASSERT_TRUE( G2API_StopBoneAnim( &G2()[0], "ltibia" ) );
+				break;
+			}
+			tr.refdef.time = t;
+			BuildThroughBolt( t, &world );
+			g2t::HashBones( bones, G2() );
+			g2t::HashBolts( boltDigest, G2() );
+			t += 16 + 9 * k;
+		}
+
+		CheckCacheDigest( pass, bones );
+		CheckCacheDigest( pass, boltDigest );
+		CheckCacheDigest( pass, world );
+	}
+}
+
+// The used bone list and the bolt surfaces of a model, each change followed
+// by a build through a bolt (G2_ConstructGhoulSkeleton) and a frame at
+// another time (R_AddGhoulSurfaces): surfaces turned off, then on again with
+// the same number of overrides (a branch with a tag surface under it, a leg
+// whose last bones only it uses), a bolt freed and its entry taken by another
+// one, bolts added, the root surface of the attached prop moved (nothing
+// else changes), the model not drawn (GHOUL2_NORENDER) but its bolts still
+// made, the root of the character moved and moved back
+TEST_F( Ghoul2Reference, CacheSurfacesAndBolts ) {
+	for ( int pass = 0; pass < 2; pass++ ) {
+		BeginCachePass( pass );
+		g2t::SetEngineCvars( true );
+		ASSERT_TRUE( g2t::CreateCharacter( &handle ) );
+		ASSERT_TRUE( g2t::AnimateCharacter( handle, kT0 ) );
+		// no bolt on a generated surface: see SurfaceOverridesAndRoot
+		ASSERT_TRUE( g2t::AddCharacterBolts( handle, &bolts, false ) );
+		ASSERT_TRUE( g2t::AttachProp( handle, kT0, &bolts ) );
+		g2t::Digest bones( CacheDigestName( pass, "cache/surfaces/bones" ) );
+		g2t::Digest boltDigest( CacheDigestName( pass, "cache/surfaces/bolts" ) );
+		g2t::Digest world( CacheDigestName( pass, "cache/surfaces/world" ) );
+		g2t::Digest draw( CacheDigestName( pass, "cache/surfaces/render/draw" ) );
+		g2t::Digest scalar( CacheDigestName( pass, "cache/surfaces/render/skin/scalar" ) );
+		g2t::Digest sse2( CacheDigestName( pass, "cache/surfaces/render/skin/sse2" ) );
+
+		for ( int k = 0; k < 12; k++ ) {
+			const int t = kT0 + 30 * k;
+			switch ( k ) {
+			case 1:
+				// the right arm cut, and its hand with it
+				ASSERT_TRUE( G2API_SetSurfaceOnOff( handle, "r_arm", G2SURFACEFLAG_OFF | G2SURFACEFLAG_NODESCENDANTS ) );
+				break;
+			case 2:
+				// back: as many overrides, the hand in the walk again
+				ASSERT_TRUE( G2API_SetSurfaceOnOff( handle, "r_arm", 0 ) );
+				break;
+			case 3:
+				// the cloak (it uses most bones) and the left leg off: the two last
+				// bones of the leg are used by no surface
+				ASSERT_TRUE( G2API_SetSurfaceOnOff( handle, "cloak", G2SURFACEFLAG_OFF ) );
+				ASSERT_TRUE( G2API_SetSurfaceOnOff( handle, "l_leg", G2SURFACEFLAG_OFF | G2SURFACEFLAG_NODESCENDANTS ) );
+				break;
+			case 4:
+				// the leg back: as many overrides, its bones used again
+				ASSERT_TRUE( G2API_SetSurfaceOnOff( handle, "l_leg", 0 ) );
+				break;
+			case 5:
+				// the bolt on the left hand freed, its entry taken by a bolt on the
+				// bone of the hand: as many bolts
+				ASSERT_TRUE( G2API_RemoveBolt( &G2()[0], bolts.lHand ) );
+				ASSERT_EQ( bolts.lHand, G2API_AddBolt( handle, 0, "lhand" ) );
+				break;
+			case 6:
+				// and the left hand bolted again, in a new entry
+				bolts.lHand = G2API_AddBolt( handle, 0, "*l_hand" );
+				ASSERT_GE( bolts.lHand, 0 );
+				break;
+			case 7:
+				// the root of the prop moved to its hilt: its blade, its tip bone
+				// and its tag surface are out (and the bolt on the tag goes)
+				ASSERT_TRUE( G2API_SetRootSurface( handle, 1, "hilt" ) );
+				break;
+			case 8:
+				ASSERT_TRUE( G2API_SetGhoul2ModelFlags( &G2()[0], GHOUL2_NORENDER ) );
+				break;
+			case 9:
+				// the torso as the root: it drops the overrides and bolts out of it
+				ASSERT_TRUE( G2API_SetRootSurface( handle, 0, "torso" ) );
+				break;
+			case 10:
+				// the whole body again
+				ASSERT_TRUE( G2API_SetGhoul2ModelFlags( &G2()[0], 0 ) );
+				ASSERT_TRUE( G2API_SetRootSurface( handle, 0, "hips" ) );
+				ASSERT_TRUE( G2API_SetSurfaceOnOff( handle, "head", G2SURFACEFLAG_OFF ) );
+				ASSERT_TRUE( G2API_SetSurfaceOnOff( handle, "head_cap_torso_off", 0 ) );
+				break;
+			}
+			tr.refdef.time = t;
+			BuildThroughBolt( t, &world );
+			g2t::HashBones( bones, G2() );
+			g2t::HashBolts( boltDigest, G2() );
+			RenderFrame( t + 10, draw, scalar, sse2 );
+			g2t::HashBones( bones, G2() );
+			g2t::HashBolts( boltDigest, G2() );
+		}
+
+		CheckCacheDigest( pass, bones );
+		CheckCacheDigest( pass, boltDigest );
+		CheckCacheDigest( pass, world );
+		CheckCacheDigest( pass, draw );
+		CheckCacheDigest( pass, scalar );
+#if id386 || idx64
+		CheckCacheDigest( pass, sse2 );
+#endif
+	}
+}
+
+// The skin surfaces and the caches of a model when its skin or its model
+// changes: the skin of a model (its own, the entity's, one with the same
+// surface names but other shaders, one registered later, back to the first),
+// a custom shader; the model of a slot replaced by one with as many bones
+// (other frames), then by one with fewer, a model copied from another
+// instance
+TEST_F( Ghoul2Reference, CacheModelsAndSkins ) {
+	for ( int pass = 0; pass < 2; pass++ ) {
+		BeginCachePass( pass );
+		g2t::SetEngineCvars( true );
+		ASSERT_TRUE( g2t::SetupCharacter( &handle, kT0, &bolts ) );
+		std::vector<std::string> red, blue, red2;
+		red.push_back( "torso" );	red.push_back( "skins/red_torso" );
+		red.push_back( "head" );	red.push_back( "skins/red_head" );
+		red.push_back( "blade" );	red.push_back( "skins/red_blade" );
+		blue.push_back( "hips" );	blue.push_back( "skins/blue_hips" );
+		blue.push_back( "blade" );	blue.push_back( "skins/blue_blade" );
+		blue.push_back( "torso" );	blue.push_back( "skins/blue_torso" );
+		red2.push_back( "torso" );	red2.push_back( "skins/red2_torso" );
+		red2.push_back( "head" );	red2.push_back( "skins/red2_head" );
+		red2.push_back( "blade" );	red2.push_back( "skins/red2_blade" );
+		const qhandle_t redSkin = g2t::RegisterSkin( "skins/red", red );
+		const qhandle_t blueSkin = g2t::RegisterSkin( "skins/blue", blue );
+		const qhandle_t red2Skin = g2t::RegisterSkin( "skins/red2", red2 );
+		g2t::Digest bones( CacheDigestName( pass, "cache/models/bones" ) );
+		g2t::Digest draw( CacheDigestName( pass, "cache/models/render/draw" ) );
+		g2t::Digest scalar( CacheDigestName( pass, "cache/models/render/skin/scalar" ) );
+		g2t::Digest sse2( CacheDigestName( pass, "cache/models/render/skin/sse2" ) );
+
+		for ( int k = 0; k < 11; k++ ) {
+			const int t = kT0 + 30 * k;
+			qhandle_t entityShader = 0, entitySkin = 0;
+			switch ( k ) {
+			case 1:
+				ASSERT_TRUE( G2API_SetSkin( &G2()[0], redSkin ) );
+				break;
+			case 2:
+				// the prop, which has no skin of its own, takes the entity's
+				entitySkin = blueSkin;
+				break;
+			case 3:
+				ASSERT_TRUE( G2API_SetSkin( &G2()[0], red2Skin ) );
+				entitySkin = blueSkin;
+				break;
+			case 4:
+				ASSERT_TRUE( G2API_SetSkin( &G2()[0], redSkin ) );
+				break;
+			case 5:
+				entityShader = g2t::ShaderHandle( "custom/glow" );
+				break;
+			case 6: {
+				// a skin registered now
+				std::vector<std::string> green;
+				green.push_back( "hips" );	green.push_back( "skins/green_hips" );
+				green.push_back( "cloak" );	green.push_back( "skins/green_cloak" );
+				ASSERT_TRUE( G2API_SetSkin( &G2()[0], g2t::RegisterSkin( "skins/green", green ) ) );
+				break;
+			}
+			case 7:
+				// the first slot freed and taken by the second character: as many
+				// bones and surfaces, other frames (the prop now hangs on a bolt
+				// the new model does not have)
+				ASSERT_TRUE( G2API_RemoveGhoul2Model( &handle, 0 ) );
+				ASSERT_EQ( 0, G2API_InitGhoul2Model( &handle, g2t::kChar2GLM, 3 ) );
+				ASSERT_TRUE( G2API_SetBoneAnim( handle, 0, "model_root", 4, 30, BONE_ANIM_OVERRIDE_LOOP, 1.0f, t, -1, -1 ) );
+				ASSERT_TRUE( G2API_SetSkin( &G2()[0], blueSkin ) );
+				ASSERT_GE( G2API_AddBolt( handle, 0, "*r_hand" ), 0 );
+				break;
+			case 8:
+				// then by the prop: fewer bones
+				ASSERT_TRUE( G2API_RemoveGhoul2Model( &handle, 0 ) );
+				ASSERT_EQ( 0, G2API_InitGhoul2Model( &handle, g2t::kPropGLM, 4 ) );
+				ASSERT_TRUE( G2API_SetBoneAnim( handle, 0, "prop_root", 0, 7, BONE_ANIM_OVERRIDE_LOOP, 0.5f, t, -1, -1 ) );
+				break;
+			case 9:
+				// the second slot gets a copy of the model of another instance
+				ASSERT_TRUE( g2t::CreateCharacter( &handle2 ) );
+				ASSERT_TRUE( g2t::AnimateCharacter( handle2, t - 500 ) );
+				G2API_CopySpecificG2Model( handle2, 0, handle, 1 );
+				break;
+			}
+			if ( !( k & 1 ) ) {
+				tr.refdef.time = t;
+				BuildSkeleton( t );
+			}
+			RenderFrame( t + 8, draw, scalar, sse2, entityShader, entitySkin );
+			g2t::HashBones( bones, G2() );
+		}
+
+		CheckCacheDigest( pass, bones );
+		CheckCacheDigest( pass, draw );
+		CheckCacheDigest( pass, scalar );
+#if id386 || idx64
+		CheckCacheDigest( pass, sse2 );
+#endif
+	}
+}
+
+// A slot whose two skeleton builds see other models: R_AddGhoulSurfaces
+// takes the model of the slot from mModel, G2_ConstructGhoulSkeleton from its
+// file name, so the two disagree when mModel no longer is the model of the
+// file (here set by hand). Builds through each in turn, first with another
+// mesh on the same skeleton (other used bones, a surface of another name),
+// then with another animation on a skeleton of as many bones; with a skin
+// that names both the cloak and the cape
+TEST_F( Ghoul2Reference, CacheModelKeys ) {
+	for ( int pass = 0; pass < 2; pass++ ) {
+		BeginCachePass( pass );
+		g2t::SetEngineCvars( true );
+		ASSERT_TRUE( g2t::CreateCharacter( &handle ) );
+		ASSERT_TRUE( g2t::AnimateCharacter( handle, kT0 ) );
+		ASSERT_TRUE( g2t::AddCharacterBolts( handle, &bolts, false ) );
+		std::vector<std::string> skin;
+		skin.push_back( "cloak" );	skin.push_back( "skins/key_cloak" );
+		skin.push_back( "cape" );	skin.push_back( "skins/key_cape" );
+		skin.push_back( "torso" );	skin.push_back( "skins/key_torso" );
+		ASSERT_TRUE( G2API_SetSkin( &G2()[0], g2t::RegisterSkin( "skins/key", skin ) ) );
+		const qhandle_t mesh3 = RE_RegisterModel( g2t::kChar3GLM );
+		const qhandle_t char2 = RE_RegisterModel( g2t::kChar2GLM );
+		ASSERT_NE( 0, mesh3 );
+		ASSERT_NE( 0, char2 );
+		g2t::Digest bones( CacheDigestName( pass, "cache/modelkeys/bones" ) );
+		g2t::Digest boltDigest( CacheDigestName( pass, "cache/modelkeys/bolts" ) );
+		g2t::Digest draw( CacheDigestName( pass, "cache/modelkeys/render/draw" ) );
+		g2t::Digest scalar( CacheDigestName( pass, "cache/modelkeys/render/skin/scalar" ) );
+		g2t::Digest sse2( CacheDigestName( pass, "cache/modelkeys/render/skin/sse2" ) );
+
+		for ( int k = 0; k < 10; k++ ) {
+			const int t = kT0 + 16 * k;
+			if ( k == 1 ) {
+				G2()[0].mModel = mesh3;
+			} else if ( k == 6 ) {
+				G2()[0].mModel = char2;
+			}
+			if ( k & 1 ) {
+				RenderFrame( t, draw, scalar, sse2 );
+			} else {
+				tr.refdef.time = t;
+				BuildSkeleton( t );
+			}
+			g2t::HashBones( bones, G2() );
+			g2t::HashBolts( boltDigest, G2() );
+		}
+
+		CheckCacheDigest( pass, bones );
+		CheckCacheDigest( pass, boltDigest );
+		CheckCacheDigest( pass, draw );
+		CheckCacheDigest( pass, scalar );
+#if id386 || idx64
+		CheckCacheDigest( pass, sse2 );
+#endif
+	}
+}
+
+// The model registry started over (a vid_restart) while an instance lives
+// on, as the server's do on a listen server: its models are registered
+// again, after others this time (other handles), when its skeleton is built
+// or a bone of it is set
+TEST_F( Ghoul2Reference, CacheModelRegistryRestart ) {
+	for ( int pass = 0; pass < 2; pass++ ) {
+		BeginCachePass( pass );
+		g2t::SetEngineCvars( true );
+		ASSERT_TRUE( g2t::SetupCharacter( &handle, kT0, &bolts ) );
+		g2t::Digest bones( CacheDigestName( pass, "cache/registry/bones" ) );
+		g2t::Digest boltDigest( CacheDigestName( pass, "cache/registry/bolts" ) );
+		g2t::Digest world( CacheDigestName( pass, "cache/registry/world" ) );
+
+		for ( int k = 0; k < 7; k++ ) {
+			const int t = kT0 + 25 * k;
+			if ( k == 2 || k == 5 ) {
+				g2t::RestartModelRegistry();
+				ASSERT_NE( 0, RE_RegisterModel( k == 2 ? g2t::kPropGLM : g2t::kChar2GLM ) );
+			} else if ( k == 3 ) {
+				CacheStep();
+				ASSERT_TRUE( G2API_SetBoneAngles( handle, 0, "cervical", kNoAngles, BONE_ANGLES_POSTMULT, POSITIVE_X, NEGATIVE_Y, NEGATIVE_Z, NULL, 0, t ) );
+			}
+			tr.refdef.time = t;
+			BuildThroughBolt( t, &world );
+			g2t::HashBones( bones, G2() );
+			g2t::HashBolts( boltDigest, G2() );
+		}
+
+		CheckCacheDigest( pass, bones );
+		CheckCacheDigest( pass, boltDigest );
+		CheckCacheDigest( pass, world );
+	}
+}
+
+// Two instances of one model, the second a copy of the first (made after the
+// first has its caches, it starts with none): built in turn at the same
+// times, changed one after the other (surfaces, skin, animation), drawn in
+// the same frames, each first in turn
+TEST_F( Ghoul2Reference, CacheCopiedInstance ) {
+	for ( int pass = 0; pass < 2; pass++ ) {
+		BeginCachePass( pass );
+		g2t::SetEngineCvars( true );
+		ASSERT_TRUE( g2t::SetupCharacter( &handle, kT0, &bolts ) );
+		for ( int k = 0; k < 3; k++ ) {
+			tr.refdef.time = kT0 + 16 * k;
+			BuildThroughBolt( kT0 + 16 * k );
+		}
+		G2API_DuplicateGhoul2Instance( handle, &handle2 );
+		ASSERT_NE( 0, handle2 );
+		CGhoul2Info_v &second = *G2API_GetGhoul2Model( handle2 );
+		std::vector<std::string> red, blue;
+		red.push_back( "torso" );	red.push_back( "skins/red_torso" );
+		red.push_back( "cloak" );	red.push_back( "skins/red_cloak" );
+		blue.push_back( "torso" );	blue.push_back( "skins/blue_torso" );
+		blue.push_back( "hips" );	blue.push_back( "skins/blue_hips" );
+		ASSERT_TRUE( G2API_SetSurfaceOnOff( handle2, "cloak", G2SURFACEFLAG_OFF ) );
+		ASSERT_TRUE( G2API_SetBoneAnim( handle2, 0, "model_root", 20, 46, BONE_ANIM_OVERRIDE_LOOP, 0.7f, kT0 + 40, -1, -1 ) );
+		ASSERT_TRUE( G2API_SetSkin( &second[0], g2t::RegisterSkin( "skins/red", red ) ) );
+		const qhandle_t blueSkin = g2t::RegisterSkin( "skins/blue", blue );
+		g2t::Digest bones( CacheDigestName( pass, "cache/copy/bones" ) );
+		g2t::Digest boltDigest( CacheDigestName( pass, "cache/copy/bolts" ) );
+		g2t::Digest draw( CacheDigestName( pass, "cache/copy/render/draw" ) );
+		g2t::Digest scalar( CacheDigestName( pass, "cache/copy/render/skin/scalar" ) );
+		g2t::Digest sse2( CacheDigestName( pass, "cache/copy/render/skin/sse2" ) );
+
+		for ( int k = 0; k < 8; k++ ) {
+			const int t = kT0 + 48 + 16 * k;
+			if ( k == 4 ) {
+				// the first one changes now
+				ASSERT_TRUE( G2API_SetSurfaceOnOff( handle, "l_arm", G2SURFACEFLAG_OFF | G2SURFACEFLAG_NODESCENDANTS ) );
+				ASSERT_TRUE( G2API_SetSkin( &G2()[0], blueSkin ) );
+				ASSERT_TRUE( G2API_SetBoneAnim( handle, 0, "lower_lumbar", 20, 40, BONE_ANIM_OVERRIDE_LOOP | BONE_ANIM_BLEND, 1.0f, t, -1, 100 ) );
+			}
+			if ( !( k & 1 ) ) {
+				tr.refdef.time = t;
+				BuildInstance( handle, bolts.rHand, t, NULL );
+				BuildInstance( handle2, bolts.rHand, t, NULL );
+			}
+			const g2handle_t order[2] = { ( k & 1 ) ? handle2 : handle, ( k & 1 ) ? handle : handle2 };
+			RenderEntities( order, 2, t, draw, scalar, sse2 );
+			g2t::HashBones( bones, G2() );
+			g2t::HashBones( bones, second );
+			g2t::HashBolts( boltDigest, G2() );
+			g2t::HashBolts( boltDigest, second );
+		}
+
+		CheckCacheDigest( pass, bones );
+		CheckCacheDigest( pass, boltDigest );
+		CheckCacheDigest( pass, draw );
+		CheckCacheDigest( pass, scalar );
+#if id386 || idx64
+		CheckCacheDigest( pass, sse2 );
+#endif
+	}
+}
+
+// Two instances seen in several views of one frame (a mirror, a portal): the
+// skeletons built in the first view, the others drawing them again at the
+// same time in another LOD, with another skin for the models without one of
+// their own, or a custom shader; the views in another order each frame
+TEST_F( Ghoul2Reference, CacheTwoViews ) {
+	for ( int pass = 0; pass < 2; pass++ ) {
+		BeginCachePass( pass );
+		g2t::SetEngineCvars( true );
+		ASSERT_TRUE( g2t::SetupCharacter( &handle, kT0, &bolts ) );
+		ASSERT_TRUE( g2t::CreateCharacter( &handle2 ) );
+		ASSERT_TRUE( g2t::AnimateCharacter( handle2, kT0 - 90 ) );
+		ASSERT_TRUE( g2t::AddCharacterBolts( handle2, &bolts2, false ) );
+		ASSERT_TRUE( G2API_SetSurfaceOnOff( handle2, "cloak", G2SURFACEFLAG_OFF ) );
+		std::vector<std::string> red, blue;
+		red.push_back( "torso" );	red.push_back( "skins/red_torso" );
+		red.push_back( "head" );	red.push_back( "skins/red_head" );
+		blue.push_back( "torso" );	blue.push_back( "skins/blue_torso" );
+		blue.push_back( "blade" );	blue.push_back( "skins/blue_blade" );
+		blue.push_back( "hips" );	blue.push_back( "skins/blue_hips" );
+		ASSERT_TRUE( G2API_SetSkin( &G2()[0], g2t::RegisterSkin( "skins/red", red ) ) );
+		const qhandle_t blueSkin = g2t::RegisterSkin( "skins/blue", blue );
+		const qhandle_t mirrorShader = g2t::ShaderHandle( "custom/mirror" );
+		g2t::Digest bones( CacheDigestName( pass, "cache/views/bones" ) );
+		g2t::Digest boltDigest( CacheDigestName( pass, "cache/views/bolts" ) );
+		g2t::Digest draw( CacheDigestName( pass, "cache/views/render/draw" ) );
+		g2t::Digest scalar( CacheDigestName( pass, "cache/views/render/skin/scalar" ) );
+		g2t::Digest sse2( CacheDigestName( pass, "cache/views/render/skin/sse2" ) );
+
+		// LOD 0; LOD 2 and the entities' skin; LOD 1 and a custom shader
+		const View views[3] = {
+			{ 0.0f, 0, 0 },
+			{ 0.04f, 0, blueSkin },
+			{ 0.12f, mirrorShader, 0 },
+		};
+		const g2handle_t both[2] = { handle, handle2 };
+		for ( int k = 0; k < 6; k++ ) {
+			const View order[3] = { views[k % 3], views[( k + 1 ) % 3], views[( k + 2 ) % 3] };
+			RenderViews( both, 2, kT0 + 16 * k, order, 3, draw, scalar, sse2 );
+			g2t::HashBones( bones, G2() );
+			g2t::HashBones( bones, *G2API_GetGhoul2Model( handle2 ) );
+			g2t::HashBolts( boltDigest, G2() );
+			g2t::HashBolts( boltDigest, *G2API_GetGhoul2Model( handle2 ) );
+		}
+
+		CheckCacheDigest( pass, bones );
+		CheckCacheDigest( pass, boltDigest );
+		CheckCacheDigest( pass, draw );
+		CheckCacheDigest( pass, scalar );
+#if id386 || idx64
+		CheckCacheDigest( pass, sse2 );
+#endif
+	}
 }
 
 //

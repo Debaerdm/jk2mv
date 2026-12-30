@@ -66,6 +66,11 @@ const Bytes *FindFile( const std::string &name );
 
 // Forgets every registered model and Ghoul2 instance (not the files)
 void ResetModels( void );
+// Starts the model registry over, as a vid_restart does, while the Ghoul2
+// instances live on (the server's, on a listen server): each model is
+// registered again, in a new model_t, the next time it is asked for (the old
+// ones stay in memory until ResetModels)
+void RestartModelRegistry( void );
 
 // The shader handle registered for a name (surface shaders, skins)
 qhandle_t ShaderHandle( const char *name );
@@ -100,13 +105,23 @@ extern const char *const kCharGLM;		// "models/test/g2char.glm"
 // 2 surfaces and a bolt tag surface
 extern const char *const kPropGLA;
 extern const char *const kPropGLM;
+// Another character: the same skeleton and mesh, other animation frames
+// (to replace a model by one whose skeleton has as many bones)
+extern const char *const kChar2GLA;
+extern const char *const kChar2GLM;
+// A third mesh on the character's skeleton (kCharGLA): the same surfaces, a
+// left leg and a cloak (called a cape) on fewer bones
+extern const char *const kChar3GLM;
 enum { kCharBones = 26, kCharFrames = 48, kCharSurfaces = 12, kCharLods = 3 };
 
 Bytes BuildCharGLA( void );
 Bytes BuildCharGLM( void );
 Bytes BuildPropGLA( void );
 Bytes BuildPropGLM( void );
-// Puts the four synthetic files in the file system
+Bytes BuildChar2GLA( void );
+Bytes BuildChar2GLM( void );
+Bytes BuildChar3GLM( void );
+// Puts the seven synthetic files in the file system
 void AddSyntheticModels( void );
 
 //

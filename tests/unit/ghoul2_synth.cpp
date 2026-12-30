@@ -19,6 +19,9 @@ const char *const kCharGLA = "models/test/g2char.gla";
 const char *const kCharGLM = "models/test/g2char.glm";
 const char *const kPropGLA = "models/test/g2prop.gla";
 const char *const kPropGLM = "models/test/g2prop.glm";
+const char *const kChar2GLA = "models/test/g2char2.gla";
+const char *const kChar2GLM = "models/test/g2char2.glm";
+const char *const kChar3GLM = "models/test/g2char3.glm";
 
 namespace {
 
@@ -375,6 +378,23 @@ const SurfDef kCharSurfDefs[kCharSurfaces] = {
 	{ "torso_cap_head_off", G2SURFACEFLAG_OFF,	1,	12,		0,	{ 5, 6, -1 } },
 };
 
+// The same surfaces, a left leg and a cloak (called a cape) on fewer bones:
+// the last two bones of the leg are used by no surface
+const SurfDef kChar3SurfDefs[kCharSurfaces] = {
+	{ "hips",			0,						-1,	60,		0,	{ 1, 3, 20, 23, -1 } },
+	{ "torso",			0,						0,	90,		0,	{ 3, 4, 5, 6, 10, 16, -1 } },
+	{ "head",			0,						1,	48,		0,	{ 6, 7, -1 } },
+	{ "head_cap_torso_off", G2SURFACEFLAG_OFF,	2,	12,		0,	{ 6, 7, -1 } },
+	{ "r_arm",			0,						1,	64,		0,	{ 10, 11, 12, 13, 14, -1 } },
+	{ "*r_hand",		G2SURFACEFLAG_ISBOLT,	4,	3,		2,	{ 13, -1 } },
+	{ "l_arm",			0,						1,	56,		0,	{ 16, 17, 18, 19, -1 } },
+	{ "*l_hand",		G2SURFACEFLAG_ISBOLT,	6,	3,		99,	{ 19, 18, 17, -1 } },
+	{ "r_leg",			0,						0,	52,		0,	{ 20, 21, 22, -1 } },
+	{ "l_leg",			0,						0,	52,		0,	{ 23, -1 } },
+	{ "cape",			0,						1,	120,	0,	{ 0, 1, 3, 4, 5, 6, 7, 10, 11, 16, 17, -1 } },
+	{ "torso_cap_head_off", G2SURFACEFLAG_OFF,	1,	12,		0,	{ 5, 6, -1 } },
+};
+
 enum { kPropSurfaces = 3, kPropLods = 2 };
 
 const SurfDef kPropSurfDefs[kPropSurfaces] = {
@@ -650,11 +670,26 @@ Bytes BuildPropGLM( void ) {
 	return BuildGLM( kPropGLM, kPropGLA, kPropBoneDefs, kPropBones, kPropSurfDefs, kPropSurfaces, kPropLods, 0xa54ff53au );
 }
 
+Bytes BuildChar2GLA( void ) {
+	return BuildGLA( kChar2GLA, kCharBoneDefs, kCharBones, kCharFrames, 0x510e527fu );
+}
+
+Bytes BuildChar2GLM( void ) {
+	return BuildGLM( kChar2GLM, kChar2GLA, kCharBoneDefs, kCharBones, kCharSurfDefs, kCharSurfaces, kCharLods, 0xbb67ae85u );
+}
+
+Bytes BuildChar3GLM( void ) {
+	return BuildGLM( kChar3GLM, kCharGLA, kCharBoneDefs, kCharBones, kChar3SurfDefs, kCharSurfaces, kCharLods, 0x3c6ef372u );
+}
+
 void AddSyntheticModels( void ) {
 	AddFile( kCharGLA, BuildCharGLA() );
 	AddFile( kCharGLM, BuildCharGLM() );
 	AddFile( kPropGLA, BuildPropGLA() );
 	AddFile( kPropGLM, BuildPropGLM() );
+	AddFile( kChar2GLA, BuildChar2GLA() );
+	AddFile( kChar2GLM, BuildChar2GLM() );
+	AddFile( kChar3GLM, BuildChar3GLM() );
 }
 
 } // namespace g2t

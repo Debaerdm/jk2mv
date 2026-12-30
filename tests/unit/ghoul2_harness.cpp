@@ -281,6 +281,14 @@ void ResetModels( void ) {
 	Q_strncpyz( bad->name, "** BAD MODEL **", sizeof( bad->name ) );
 }
 
+void RestartModelRegistry( void ) {
+	modelHandles.clear();
+	tr.numModels = 0;
+	model_t *bad = AllocModel();
+	Q_strncpyz( bad->name, "** BAD MODEL **", sizeof( bad->name ) );
+	G2Cache_NewGeneration();	// as R_ModelInit does
+}
+
 model_t *ModelByName( const char *name ) {
 	return R_GetModelByHandle( RE_RegisterModel( name ) );
 }
@@ -403,6 +411,8 @@ static void ResetShadersAndSkins( void ) {
 	tr.defaultShader = shaders[0];
 	skins.push_back( (skin_t *)calloc( 1, sizeof( skin_t ) ) );	// handle 0: no skin
 	tr.numSkins = 1;
+	// as R_InitShaders and R_InitSkins do
+	G2Cache_NewGeneration();
 }
 
 void Init( void ) {
