@@ -14,10 +14,15 @@
 //
 // Video frames go back to the client in the order they were drawn
 // (tr_capturering.cpp), which writes the ones still in flight when the
-// recording stops. Screenshots are written here.
+// recording stops; MJPEG ones are encoded on worker threads on the way
+// (see below). Screenshots are written here.
 
 #include "tr_local.h"
 #include "tr_capturering.h"
+
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 cvar_t	*r_captureAsync;
 
@@ -121,11 +126,294 @@ static void R_ReleaseCapture( int slot ) {
 	CaptureRing_Release( &cap.ring, slot );
 }
 
+/*
+===============================================================================
+
+MJPEG VIDEO FRAMES ENCODED ON WORKER THREADS
+
+libjpeg 9a takes about 30 ms to encode a 1280x720 frame, most of the time a
+recording takes. Video frames read back from their pixel buffer are encoded
+by a few threads while the game draws the next ones, and handed back to the
+client in order. A frame due when every job is busy waits for the oldest
+one, so the game runs at the encoders' pace instead of piling frames up;
+the jobs' buffers stay under a memory budget. Without threads, a frame is
+encoded when it is handed back.
+
+===============================================================================
+*/
+
+#define CAPTURE_ENCODERS	4							// threads at most, one less than the cores
+#define MAX_ENCODE_JOBS		( CAPTURE_ENCODERS + 2 )	// frames encoded or waiting their turn
+
+typedef enum {
+	JOB_FREE,
+	JOB_QUEUED,		// waits for a thread
+	JOB_ENCODING,
+	JOB_DONE
+} encodeState_t;
+
+typedef struct {
+	encodeState_t	state;
+	unsigned		sequence;		// order of the frames
+	int				width, height, quality;
+	byte			*pixels;		// RGB, bottom-up rows without padding
+	byte			*jpeg;
+	int				bufferSize;		// of each
+	int				jpegSize;		// -1: the frame couldn't be read
+} encodeJob_t;
+
+static struct {
+	std::mutex				lock;		// the states of the jobs, stop
+	std::condition_variable	work;		// to the threads: a job queued, or stop
+	std::condition_variable	done;		// to the renderer: a job done
+	std::thread				*threads[CAPTURE_ENCODERS];
+	int						numThreads;
+	bool					started;	// threads made, or tried
+	bool					stop;
+	encodeJob_t				jobs[MAX_ENCODE_JOBS];
+	unsigned				sequence;
+	bool					noMemory;	// not even for one job: frames are encoded at once
+} enc;
+
+// the oldest job in state, or not free with JOB_FREE; the lock held
+static encodeJob_t *R_OldestJob( encodeState_t state ) {
+	encodeJob_t *oldest = NULL;
+
+	for ( int i = 0; i < MAX_ENCODE_JOBS; i++ ) {
+		encodeJob_t *job = &enc.jobs[i];
+
+		if ( ( state == JOB_FREE ? job->state == JOB_FREE : job->state != state ) ) {
+			continue;
+		}
+		if ( !oldest || (int)( job->sequence - oldest->sequence ) < 0 ) {
+			oldest = job;
+		}
+	}
+	return oldest;
+}
+
+static void R_EncodeThread( void ) {
+	std::unique_lock<std::mutex> lock( enc.lock );
+
+	for ( ;; ) {
+		encodeJob_t *job = NULL;
+
+		while ( !enc.stop && !( job = R_OldestJob( JOB_QUEUED ) ) ) {
+			enc.work.wait( lock );
+		}
+		if ( enc.stop ) {
+			return;
+		}
+		job->state = JOB_ENCODING;
+		lock.unlock();
+		// libjpeg keeps its state in cinfo and allocates with malloc
+		const int size = (int)SaveJPGToBuffer( job->jpeg, job->bufferSize, job->quality, job->width, job->height,
+			job->pixels, 0 );
+		lock.lock();
+		job->jpegSize = size;
+		job->state = JOB_DONE;
+		enc.done.notify_all();
+	}
+}
+
+// at the first frame to encode: one thread less than the cores, at least one
+static void R_StartEncoders( void ) {
+	if ( enc.started ) {
+		return;
+	}
+	enc.started = true;
+
+	const unsigned	cores = std::thread::hardware_concurrency();
+	const int		wanted = cores > 2 ? MIN( (int)cores - 1, CAPTURE_ENCODERS ) : 1;
+
+	for ( int i = 0; i < wanted; i++ ) {
+		try {
+			enc.threads[enc.numThreads] = new std::thread( R_EncodeThread );
+		} catch ( ... ) {
+			break;		// fewer, or none: encoded when handed back
+		}
+		enc.numThreads++;
+	}
+}
+
+static void R_StopEncoders( void ) {
+	{
+		std::lock_guard<std::mutex> guard( enc.lock );
+		enc.stop = true;
+	}
+	enc.work.notify_all();
+	for ( int i = 0; i < enc.numThreads; i++ ) {
+		enc.threads[i]->join();
+		delete enc.threads[i];
+		enc.threads[i] = NULL;
+	}
+	enc.numThreads = 0;
+	enc.started = false;
+	enc.stop = false;
+}
+
+static qboolean R_EncodesPending( void ) {
+	std::lock_guard<std::mutex> guard( enc.lock );
+
+	return (qboolean)( R_OldestJob( JOB_FREE ) != NULL );
+}
+
+// the frames being encoded are dropped, after the ones a thread works on
+static void R_DropEncodes( void ) {
+	std::unique_lock<std::mutex> lock( enc.lock );
+
+	for ( ;; ) {
+		bool encoding = false;
+
+		for ( int i = 0; i < MAX_ENCODE_JOBS; i++ ) {
+			if ( enc.jobs[i].state == JOB_ENCODING ) {
+				encoding = true;
+			} else {
+				enc.jobs[i].state = JOB_FREE;
+			}
+		}
+		if ( !encoding ) {
+			return;
+		}
+		enc.done.wait( lock );
+	}
+}
+
+// jobs for frames of frameSize bytes: their buffers under a budget
+static int R_EncodeJobs( int frameSize ) {
+	const double budget = sizeof( void * ) > 4 ? 256.0 * 1024 * 1024 : 64.0 * 1024 * 1024;
+
+	return Com_Clampi( 1, MAX_ENCODE_JOBS, (int)( budget / ( 2.0 * MAX( frameSize, 1 ) ) ) );
+}
+
+static qboolean R_CaptureCopy( capture_t *c, byte *dest, int destSize );
+
+/*
+==================
+R_QueueEncode
+
+The due MJPEG video frame of slot into a free job, out of its pixel buffer,
+for the threads. qfalse when every job is busy, or without memory for one
+more.
+==================
+*/
+static qboolean R_AllocJob( encodeJob_t *job, int size ) {
+	if ( job->bufferSize ) {
+		ri.Free( job->pixels );
+		ri.Free( job->jpeg );
+	}
+	job->bufferSize = 0;
+	job->jpeg = NULL;
+	job->pixels = (byte *)Z_TryMalloc( size, TAG_TEMP_WORKSPACE, qfalse );
+	if ( job->pixels ) {
+		job->jpeg = (byte *)Z_TryMalloc( size, TAG_TEMP_WORKSPACE, qfalse );
+		if ( job->jpeg ) {
+			job->bufferSize = size;
+			return qtrue;
+		}
+		ri.Free( job->pixels );
+		job->pixels = NULL;
+	}
+	return qfalse;
+}
+
+static qboolean R_QueueEncode( int slot ) {
+	capture_t	*c = &cap.slots[slot];
+	const int	jobs = R_EncodeJobs( c->size );
+	encodeJob_t	*job = NULL;
+
+	{
+		std::lock_guard<std::mutex> guard( enc.lock );
+
+		// one that has its buffers first
+		for ( int i = 0; i < jobs; i++ ) {
+			if ( enc.jobs[i].state == JOB_FREE && ( !job || enc.jobs[i].bufferSize > job->bufferSize ) ) {
+				job = &enc.jobs[i];
+			}
+		}
+	}
+	// free: no thread looks at it until it is queued
+	if ( !job || ( job->bufferSize < c->size && !R_AllocJob( job, c->size ) ) ) {
+		return qfalse;
+	}
+	const qboolean read = R_CaptureCopy( c, job->pixels, job->bufferSize );
+
+	job->width = c->width;
+	job->height = c->height;
+	job->quality = c->quality;
+	job->jpegSize = -1;
+	R_ReleaseCapture( slot );
+
+	R_StartEncoders();
+	if ( read && !enc.numThreads ) {
+		job->jpegSize = (int)SaveJPGToBuffer( job->jpeg, job->bufferSize, job->quality, job->width, job->height,
+			job->pixels, 0 );
+	}
+	{
+		std::lock_guard<std::mutex> guard( enc.lock );
+
+		job->sequence = enc.sequence++;
+		job->state = read && enc.numThreads ? JOB_QUEUED : JOB_DONE;
+	}
+	enc.work.notify_one();
+	return qtrue;
+}
+
+/*
+==================
+R_HandBackEncoded
+
+The oldest frame being encoded, into buffer once done, waited for with
+wait: returns its size, 0 when it isn't done yet, -1 when it couldn't be
+read.
+==================
+*/
+static int R_HandBackEncoded( byte *buffer, int bufSize, qboolean wait ) {
+	std::unique_lock<std::mutex> lock( enc.lock );
+	encodeJob_t *job = R_OldestJob( JOB_FREE );
+
+	if ( !job ) {
+		return 0;
+	}
+	while ( job->state != JOB_DONE ) {
+		if ( !wait ) {
+			return 0;
+		}
+		enc.done.wait( lock );
+	}
+	lock.unlock();
+
+	// done: no thread touches it again
+	int size = job->jpegSize;
+
+	if ( size > bufSize ) {
+		size = -1;
+	} else if ( size > 0 ) {
+		Com_Memcpy( buffer, job->jpeg, size );
+	}
+	lock.lock();
+	job->state = JOB_FREE;
+	return size;
+}
+
 // nothing in flight: the buffers go until the next capture
 static void R_CaptureTrim( void ) {
 	for ( int i = 0; i < CAPTURE_SLOTS; i++ ) {
 		if ( cap.ring.slots[i].state != CAPTURE_FREE ) {
 			return;
+		}
+	}
+	if ( R_EncodesPending() ) {
+		return;
+	}
+	for ( int i = 0; i < MAX_ENCODE_JOBS; i++ ) {
+		encodeJob_t *job = &enc.jobs[i];
+
+		if ( job->bufferSize ) {
+			ri.Free( job->pixels );
+			ri.Free( job->jpeg );
+			job->pixels = job->jpeg = NULL;
+			job->bufferSize = 0;
 		}
 	}
 	for ( int i = 0; i < CAPTURE_SLOTS; i++ ) {
@@ -396,6 +684,9 @@ with those, after RE_ReadCapturedFrame flushed the frames in flight.
 qboolean RE_CaptureFrameAsync( int padding, int jpegQuality ) {
 	const qboolean jpeg = (qboolean)( jpegQuality > 0 );
 
+	if ( jpeg && enc.noMemory ) {
+		return qfalse;
+	}
 	return (qboolean)( R_StartCapture( CAPTURE_VIDEO, glConfig.vidWidth, glConfig.vidHeight, jpeg ? 1 : padding,
 		jpeg ? GL_RGB : GL_BGR, qfalse, jpeg ? jpegQuality : 0 ) >= 0 );
 }
@@ -405,51 +696,73 @@ qboolean RE_CaptureFrameAsync( int padding, int jpegQuality ) {
 RE_ReadCapturedFrame
 
 The next video frame started by RE_CaptureFrameAsync, in the order they
-were drawn, once CAPTURE_LATENCY newer ones are in flight behind it, or
-whatever their number with flush (end of the recording): raw pixels or
-JPEG into buffer. Returns its size, 0 when no frame is due, or -1 for a
-frame that couldn't be read (the caller repeats the previous one, so the
-video keeps its length).
+were drawn: raw pixels once CAPTURE_LATENCY newer frames are in flight
+behind it, a JPEG once encoded, or with flush (end of the recording)
+whatever is left, waited for. Into buffer; returns its size, 0 when no
+frame is ready, or -1 for a frame that couldn't be read (the caller repeats
+the previous one, so the video keeps its length).
 ==================
 */
 int RE_ReadCapturedFrame( byte *buffer, int bufSize, qboolean flush ) {
 	if ( !cap.available ) {
 		return 0;
 	}
-	int slot = CaptureRing_DueVideo( &cap.ring, CAPTURE_LATENCY, flush );
-	if ( slot < 0 ) {
-		return 0;
-	}
-	if ( cap.ring.slots[slot].state == CAPTURE_QUEUED ) {
-		// asked for in this frame, which stops the recording before the
-		// back end ran: run it now, as RE_CaptureFrameRaw would
-		R_SyncRenderThread();
-		if ( cap.ring.slots[slot].state != CAPTURE_READING ) {
-			R_CaptureIssued();
+	for ( ;; ) {
+		const int slot = CaptureRing_DueVideo( &cap.ring, CAPTURE_LATENCY, flush );
+
+		if ( slot >= 0 && cap.ring.slots[slot].state == CAPTURE_QUEUED ) {
+			// asked for in this frame, which stops the recording before the
+			// back end ran: run it now, as RE_CaptureFrameRaw would
+			R_SyncRenderThread();
+			if ( cap.ring.slots[slot].state != CAPTURE_READING ) {
+				R_CaptureIssued();
+				return -1;
+			}
+		}
+		const qboolean jpeg = (qboolean)( slot >= 0 && cap.slots[slot].quality > 0 );
+
+		// MJPEG: to the encoders, while a job is free
+		if ( jpeg && R_QueueEncode( slot ) ) {
+			continue;
+		}
+
+		// the frames being encoded come first, in order: waited for at the end
+		// of the recording, or when a frame waits for a free job
+		if ( R_EncodesPending() ) {
+			const int size = R_HandBackEncoded( buffer, bufSize, (qboolean)( flush || jpeg ) );
+
+			if ( size < 0 ) {
+				ri.Printf( PRINT_WARNING, "video: a frame couldn't be read\n" );
+			}
+			return size;
+		}
+		if ( slot < 0 ) {
+			if ( flush ) {
+				R_CaptureTrim();
+			}
+			return 0;
+		}
+		if ( jpeg ) {
+			// no memory for a single job: the next frames are read and encoded
+			// at once, which takes one buffer less, or ends the recording
+			ri.Printf( PRINT_WARNING, "video: not enough memory to encode frames in the background\n" );
+			enc.noMemory = true;
+			R_ReleaseCapture( slot );
 			return -1;
 		}
-	}
 
-	capture_t	*c = &cap.slots[slot];
-	int			size = -1;
+		// raw pixels, straight into buffer
+		capture_t	*c = &cap.slots[slot];
+		int			size = -1;
 
-	if ( c->quality ) {
-		const byte *pixels = R_CapturePixels( c );
-
-		if ( pixels ) {
-			size = (int)SaveJPGToBuffer( buffer, bufSize, c->quality, c->width, c->height, (byte *)pixels, 0 );
+		if ( R_CaptureCopy( c, buffer, bufSize ) ) {
+			size = c->size;
+		} else {
+			ri.Printf( PRINT_WARNING, "video: a frame couldn't be read\n" );
 		}
-	} else if ( R_CaptureCopy( c, buffer, bufSize ) ) {
-		size = c->size;
+		R_ReleaseCapture( slot );
+		return size;
 	}
-	if ( size < 0 ) {
-		ri.Printf( PRINT_WARNING, "video: a frame couldn't be read\n" );
-	}
-	R_ReleaseCapture( slot );
-	if ( flush ) {
-		R_CaptureTrim();
-	}
-	return size;
 }
 
 // video frames in flight are dropped (a new recording, or the old one gone)
@@ -457,6 +770,8 @@ void RE_DiscardCapturedFrames( void ) {
 	for ( int slot; ( slot = CaptureRing_Oldest( &cap.ring, CAPTURE_VIDEO ) ) >= 0; ) {
 		R_ReleaseCapture( slot );
 	}
+	R_DropEncodes();
+	enc.noMemory = false;
 	R_CaptureTrim();
 }
 
@@ -476,9 +791,10 @@ void R_ShutdownCapture( void ) {
 	// a screenshot still waiting for its command can't be read anymore
 	R_CaptureIssued();
 	R_WriteScreenshots( qtrue );
-	if ( CaptureRing_Count( &cap.ring, CAPTURE_VIDEO ) ) {
-		ri.Printf( PRINT_WARNING, "video: %i frames in flight dropped\n", CaptureRing_Count( &cap.ring, CAPTURE_VIDEO ) );
+	if ( CaptureRing_Count( &cap.ring, CAPTURE_VIDEO ) || R_EncodesPending() ) {
+		ri.Printf( PRINT_WARNING, "video: frames in flight dropped\n" );
 	}
 	RE_DiscardCapturedFrames();
+	R_StopEncoders();
 	Com_Memset( &cap, 0, sizeof( cap ) );
 }

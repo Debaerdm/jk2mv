@@ -1141,8 +1141,9 @@ void CL_TakeVideoFrame( void )
 		}
 	}
 
-	// r_captureAsync: read in the background, written CAPTURE_LATENCY
-	// frames later, so the CPU doesn't wait for the GPU to finish the frame
+	// r_captureAsync: read in the background (MJPEG encoded on worker
+	// threads) and written a few frames later, so the game neither waits for
+	// the GPU to finish the frame nor for its encoding
 	if ( re.CaptureFrameAsync && re.CaptureFrameAsync( afd.mp4 ? 1 : AVI_LINE_PADDING,
 		afd.motionJpeg ? Com_Clampi( 1, 100, cl_aviMotionJpegQuality->integer ) : 0 ) ) {
 		afd.framesInFlight++;

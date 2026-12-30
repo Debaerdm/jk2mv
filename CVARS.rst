@@ -598,11 +598,14 @@ Client-Side
 :Description:
    1 reads screenshots and the frames of ``video`` and ``video_mp4`` back in
    the background (pixel buffer objects, OpenGL 2.1), so the game no longer
-   waits for the graphics card to finish each captured frame: a screenshot
-   file is written a frame or two later, a video frame two video frames
-   later, with the same image. 0 reads them at once, waiting for the
-   graphics card, as before; so does a graphics card without pixel buffer
-   objects. ``gfxinfo`` tells which way is used.
+   waits for the graphics card to finish each captured frame, and encodes
+   the MJPEG frames of ``video`` (``cl_aviMotionJpeg 1``) on up to 4 threads
+   (one less than the CPU cores) while the next ones are drawn: such a
+   recording runs up to 4 times faster. The files get the same images, a
+   little later: a screenshot a frame or two later, a video frame a few
+   video frames later. 0 reads and encodes them at once, as before; so does
+   a graphics card without pixel buffer objects. ``gfxinfo`` tells which way
+   is used.
 
 ..
 

@@ -2203,13 +2203,10 @@ boolean empty_output_buffer (j_compress_ptr cinfo)
  * for error exit.
  */
 
-static size_t hackSize;
-
+// Nothing to do: SaveJPGToBuffer takes the size from the destination. No
+// global state either, so several threads can encode at once (video).
 void term_destination (j_compress_ptr cinfo)
 {
-  my_dest_ptr dest = (my_dest_ptr) cinfo->dest;
-  size_t datacount = dest->size - dest->pub.free_in_buffer;
-  hackSize = datacount;
 }
 
 

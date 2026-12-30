@@ -152,8 +152,9 @@ typedef struct {
 	// reading the frame being drawn as CaptureFrameRaw (jpegQuality 0, rows
 	// padded to padding) or CaptureFrameJPEG would, or returns qfalse to use
 	// those instead. ReadCapturedFrame gives the frames back in the order
-	// they were drawn, two frames later or all with flush: returns a frame's
-	// size, 0 when none is due, -1 for a frame that couldn't be read.
+	// they were drawn, a few frames later (MJPEG ones once encoded) or all
+	// with flush: returns a frame's size, 0 when none is ready, -1 for a
+	// frame that couldn't be read.
 	qboolean (*CaptureFrameAsync)( int padding, int jpegQuality );
 	int		(*ReadCapturedFrame)( byte *buffer, int bufSize, qboolean flush );
 	void	(*DiscardCapturedFrames)( void );
