@@ -455,19 +455,21 @@ qboolean G2_Set_Bone_Angles_Index( boneInfo_v &blist, const int index,
 }
 
 // Given a model handle, and a bone name, we want to set angles specifically for overriding
-qboolean G2_Set_Bone_Angles(const char *fileName, boneInfo_v &blist, const char *boneName, const float *angles,
+qboolean G2_Set_Bone_Angles(CGhoul2Info &ghoul2, const char *boneName, const float *angles,
 							const int flags, const Eorientations up, const Eorientations left, const Eorientations forward,
 							qhandle_t *modelList, const int modelIndex, const int blendTime, const int currentTime)
 {
+	boneInfo_v	&blist = ghoul2.mBlist;
 	model_t		*mod_m;
 
-	if (!fileName[0])
+	if (!ghoul2.mFileName[0])
 	{
 		mod_m = R_GetModelByHandle(modelList[modelIndex]);
 	}
 	else
 	{
-		mod_m = R_GetModelByHandle(RE_RegisterModel(fileName));
+		// the cgame sets several bones of every player each frame
+		mod_m = R_GetModelByHandle(G2_RegisteredModel(ghoul2));
 	}
 
 	model_t		*mod_a = R_GetModelByHandle(mod_m->mdxm->animIndex);

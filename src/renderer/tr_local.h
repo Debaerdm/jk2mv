@@ -919,6 +919,9 @@ Ghoul2 Insert End
 #define	MAX_MOD_KNOWN	1024
 
 void		R_ModelInit (void);
+// the caches of the Ghoul2 models (FE-3) hold model_t, shader_t and skin_t
+// pointers: the functions that start one of these registries over call it
+void		G2Cache_NewGeneration( void );
 model_t		*R_GetModelByHandle( qhandle_t hModel );
 int			R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame,
 					 float frac, const char *tagName );
@@ -1846,10 +1849,6 @@ CRenderableSurface():
 
 void R_AddGhoulSurfaces( trRefEntity_t *ent );
 void RB_SurfaceGhoul( CRenderableSurface *surface );
-// FE-3: drops the Ghoul2 caches keyed by model or skin pointers, when the
-// model slots and skins are about to be reused (R_ModelInit, R_SVModelInit,
-// R_InitSkins)
-void G2_InvalidateModelCaches( void );
 void R_ResetRenderableSurfaces( void );
 /*
 Ghoul2 Insert End

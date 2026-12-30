@@ -1190,12 +1190,27 @@ void Inverse_Matrix(const mdxaBone_t *src, mdxaBone_t *dest)
 // generate the world matrix for a given set of angles and origin - called from lots of places
 void G2_GenerateWorldMatrix(const vec3_t angles, const vec3_t origin)
 {
+	// FE-3: the cgame asks for several bolts of a player in a frame, with the
+	// same angles and origin: the matrices are then those already there
+	// (nothing else writes them)
+	static qboolean	built;
+	static vec3_t	builtAngles, builtOrigin;
+
+	if (built && !memcmp(angles, builtAngles, sizeof(vec3_t)) && !memcmp(origin, builtOrigin, sizeof(vec3_t)))
+	{
+		return;
+	}
+
 	Create_Matrix(angles, &worldMatrix);
 	worldMatrix.matrix[0][3] = origin[0];
 	worldMatrix.matrix[1][3] = origin[1];
 	worldMatrix.matrix[2][3] = origin[2];
 
 	Inverse_Matrix(&worldMatrix, &worldMatrixInv);
+
+	memcpy(builtAngles, angles, sizeof(vec3_t));
+	memcpy(builtOrigin, origin, sizeof(vec3_t));
+	built = qtrue;
 }
 
 // go away and determine what the pointer for a specific surface definition within the model definition is

@@ -72,6 +72,12 @@ public:
 	float			blendLerp;
 	int				boltNum;
 	vec3_t			newModelOrigin;
+	// FE-3: the first entry of the bone list for each of the first
+	// numOverrideIndexes bones, -1: none (NULL: search the list), and the
+	// decompressed frames of the model (NULL: none)
+	const int		*overrideIndex;
+	int				numOverrideIndexes;
+	g2FrameCache_t	*frameCache;
 
 	CTransformBone(
 	int				initnewFrame,
@@ -112,7 +118,10 @@ public:
 	blendOldFrame(initblendOldFrame),
 	blendMode(initblendMode),
 	blendLerp(initblendLerp),
-	boltNum(initboltNum)
+	boltNum(initboltNum),
+	overrideIndex(NULL),
+	numOverrideIndexes(0),
+	frameCache(NULL)
 	{
 		VectorClear(newModelOrigin);
 	}
@@ -129,10 +138,10 @@ public:
 	mdxaBone_v		&bonePtr;
 	int				renderfx;
 	skin_t			*skin;
-	shader_t		**skinShaders;	// FE-3: the shaders of the skin per surface, filled as they are found
 	model_t			*currentModel;
 	int				lod;
 	boltInfo_v		&boltList;
+	int				*skinSurfaces;	// FE-3: see G2_SkinSurfaces (NULL: none)
 
 	CRenderSurface(
 	int				initsurfaceNum,
@@ -143,7 +152,6 @@ public:
 	mdxaBone_v		&initbonePtr,
 	int				initrenderfx,
 	skin_t			*initskin,
-	shader_t		**initskinShaders,
 	model_t			*initcurrentModel,
 	int				initlod,
 	boltInfo_v		&initboltList):
@@ -156,10 +164,10 @@ public:
 	bonePtr(initbonePtr),
 	renderfx(initrenderfx),
 	skin(initskin),
-	skinShaders(initskinShaders),
 	currentModel(initcurrentModel),
 	lod(initlod),
-	boltList(initboltList)
+	boltList(initboltList),
+	skinSurfaces(NULL)
 	{}
 };
 
@@ -447,6 +455,97 @@ static int G2_GetBonePoolIndex(	const mdxaHeader_t *pMDXAHeader, int iFrame, int
 	MC_UnCompressQuat(mat, pCompBonePool[ G2_GetBonePoolIndex( pMDXAHeader, iFrame, iBoneIndex ) ].Comp);
 }
 
+/*
+==============
+G2_FrameCache
+
+FE-3: the decompressed frames of a model's animation. A skeleton is built
+again at each new time, but the animation frames it lerps between only
+change every few builds (an animation runs at 20 frames per second, the
+client at 125 and more): each bone keeps the last frames it was decompressed
+in. UnCompressBone is a function of the animation, the bone and the frame
+only, so a frame from the cache has the bits it would have again.
+==============
+*/
+static g2FrameCache_t *G2_FrameCache( CGhoul2Info &ghoul2, const mdxaHeader_t *header, int numBones )
+{
+	g2FrameCache_t &cache = ghoul2.mCache.frames;
+
+	if ( numBones <= 0 ) {
+		return NULL;
+	}
+	if ( cache.generation != g2CacheGeneration || cache.header != header || cache.bones.size() != (size_t)numBones ) {
+		g2BoneFrames_t empty;
+		memset( &empty, 0, sizeof( empty ) );
+		for ( int k = 0; k < G2_FRAME_CACHE_SLOTS; k++ ) {
+			empty.frame[k] = -1;
+		}
+		cache.bones.assign( numBones, empty );
+
+		// and the scale the unsquash gives each bone (G2_TransformModelBones)
+		const mdxaSkelOffsets_t *offsets = (const mdxaSkelOffsets_t *)( (const byte *)header + sizeof( mdxaHeader_t ) );
+		cache.baseLength.resize( numBones );
+		for ( int b = 0; b < numBones; b++ ) {
+			const mdxaSkel_t *skel = (const mdxaSkel_t *)( (const byte *)header + sizeof( mdxaHeader_t ) + offsets->offsets[b] );
+			cache.baseLength[b] = VectorLength( &skel->BasePoseMat.matrix[0][0] );
+		}
+
+		cache.generation = g2CacheGeneration;
+		cache.header = header;
+		cache.builds = 0;
+	}
+	cache.builds++;
+	return &cache;
+}
+
+/*
+==============
+G2_BoneFrame
+
+The matrix of the bone TB.child in an animation frame: from the frame cache,
+or decompressed into scratch. A bone is transformed once per build and asks
+for 4 frames at most (two for a blend, then the current and the next one).
+A frame is only replaced by one asked for in the same build if it was not
+used in that build itself, the one used longest ago first: the transform
+asks for the current frame before the next one, so when the animation moves
+on, the old next frame (the new current one) is found, and the frame
+replaced is the old current one.
+==============
+*/
+static const mdxaBone_t &G2_BoneFrame( CTransformBone &TB, int frame, mdxaBone_t &scratch )
+{
+	g2FrameCache_t *cache = TB.frameCache;
+
+	// out of the animation: no cache, the file is read where the frame says
+	if ( !cache || (unsigned)frame >= (unsigned)TB.header->numFrames || (unsigned)TB.child >= cache->bones.size() ) {
+		UnCompressBone( scratch.matrix, TB.child, TB.header, frame );
+		return scratch;
+	}
+
+	g2BoneFrames_t &bone = cache->bones[TB.child];
+	const unsigned build = cache->builds;
+	int replace = -1;
+	for ( int k = 0; k < G2_FRAME_CACHE_SLOTS; k++ ) {
+		if ( bone.frame[k] == frame ) {
+			bone.lastUse[k] = build;
+			return bone.bone[k];
+		}
+		if ( bone.lastUse[k] != build && ( replace < 0 || bone.lastUse[k] < bone.lastUse[replace] ) ) {
+			replace = k;
+		}
+	}
+
+	if ( replace < 0 ) {
+		// every frame was used in this build: the bone was reached twice
+		UnCompressBone( scratch.matrix, TB.child, TB.header, frame );
+		return scratch;
+	}
+	UnCompressBone( bone.bone[replace].matrix, TB.child, TB.header, frame );
+	bone.frame[replace] = frame;
+	bone.lastUse[replace] = build;
+	return bone.bone[replace];
+}
+
 #define DEBUG_G2_TIMING (0)
 
 // transform each individual bone's information - making sure to use any override information provided, both for angles and for animations, as
@@ -472,7 +571,14 @@ void G2_TransformBone (CTransformBone &TB)
 	}
 
 	// should this bone be overridden by a bone in the bone list?
-	boneListIndex = G2_Find_Bone_In_List(boneList, TB.child);
+	if (TB.overrideIndex && (unsigned)TB.child < (unsigned)TB.numOverrideIndexes)
+	{
+		boneListIndex = TB.overrideIndex[TB.child];
+	}
+	else
+	{
+		boneListIndex = G2_Find_Bone_In_List(boneList, TB.child);
+	}
 	if (boneListIndex != -1)
 	{
 		// we found a bone in the list - we need to override something here.
@@ -778,13 +884,14 @@ void G2_TransformBone (CTransformBone &TB)
 
 //		MC_UnCompress(tbone[3].matrix,compBonePointer[bFrame->boneIndexes[TB.child]].Comp);
 //		MC_UnCompress(tbone[4].matrix,compBonePointer[boldFrame->boneIndexes[TB.child]].Comp);
-			UnCompressBone(tbone[3].matrix,TB.child, TB.header, TB.blendFrame);
-			UnCompressBone(tbone[4].matrix,TB.child, TB.header, TB.blendOldFrame);
+		// (tbone[3] and tbone[4] hold the frames when they are not cached)
+		const mdxaBone_t &blendBone = G2_BoneFrame(TB, (int)TB.blendFrame, tbone[3]);
+		const mdxaBone_t &blendOldBone = G2_BoneFrame(TB, TB.blendOldFrame, tbone[4]);
 
 		for ( j = 0 ; j < 12 ; j++ )
 		{
-			((float *)&tbone[5])[j] = (backlerp * ((float *)&tbone[3])[j])
-				+ (frontlerp * ((float *)&tbone[4])[j]);
+			((float *)&tbone[5])[j] = (backlerp * ((const float *)&blendBone)[j])
+				+ (frontlerp * ((const float *)&blendOldBone)[j]);
 		}
 	}
 
@@ -801,7 +908,11 @@ void G2_TransformBone (CTransformBone &TB)
   	if (!TB.backlerp)
   	{
 // 		MC_UnCompress(tbone[2].matrix,compBonePointer[aoldFrame->boneIndexes[TB.child]].Comp);
-		UnCompressBone(tbone[2].matrix,TB.child, TB.header, TB.currentFrame);
+		const mdxaBone_t &currentBone = G2_BoneFrame(TB, TB.currentFrame, tbone[2]);
+		if (&currentBone != &tbone[2])
+		{
+			tbone[2] = currentBone;
+		}
 
 		// blend in the other frame if we need to
 		if (TB.blendMode)
@@ -829,13 +940,14 @@ void G2_TransformBone (CTransformBone &TB)
 
 //		MC_UnCompress(tbone[0].matrix,compBonePointer[aFrame->boneIndexes[TB.child]].Comp);
 //		MC_UnCompress(tbone[1].matrix,compBonePointer[aoldFrame->boneIndexes[TB.child]].Comp);
-		UnCompressBone(tbone[0].matrix,TB.child, TB.header, TB.newFrame);
-		UnCompressBone(tbone[1].matrix,TB.child, TB.header, TB.currentFrame);
+		// the current frame first: see G2_BoneFrame
+		const mdxaBone_t &currentBone = G2_BoneFrame(TB, TB.currentFrame, tbone[1]);
+		const mdxaBone_t &newBone = G2_BoneFrame(TB, TB.newFrame, tbone[0]);
 
 		for ( j = 0 ; j < 12 ; j++ )
 		{
-			((float *)&tbone[2])[j] = (TB.backlerp * ((float *)&tbone[0])[j])
-				+ (frontlerp * ((float *)&tbone[1])[j]);
+			((float *)&tbone[2])[j] = (TB.backlerp * ((const float *)&newBone)[j])
+				+ (frontlerp * ((const float *)&currentBone)[j]);
 		}
 
 		// blend in the other frame if we need to
@@ -1015,6 +1127,10 @@ void G2_SetUpBolts( mdxaHeader_t *header, CGhoul2Info &ghoul2, mdxaBone_v &boneP
 }
 
 
+// the largest skeleton whose bone list entries G2_TransformGhoulBones indexes
+// (the humanoid has 72 bones)
+#define G2_MAX_OVERRIDE_INDEXES 256
+
 // start the recursive hirearchial bone transform and lerp process for this model
 void G2_TransformGhoulBones( mdxaHeader_t *header, int *usedBoneList, boneInfo_v &rootBoneList, mdxaBone_v &bonePtr, boltInfo_v &boltList,
 							mdxaBone_t &rootMatrix, CGhoul2Info &ghoul2, int time, int boneCount)
@@ -1037,6 +1153,28 @@ void G2_TransformGhoulBones( mdxaHeader_t *header, int *usedBoneList, boneInfo_v
 	// now recursively call the bone transform routines using the bone hirearchy
 	CTransformBone TB(ghoul2.mAnimFrameDefault, ghoul2.mAnimFrameDefault, 0, rootBoneIndex, frameSize, header, 0.0f, usedBoneList,
 					  rootBoneList, bonePtr, boltList, rootMatrix, true, time, 0, 0, false, 0,  ghoul2.mNewOrigin);
+
+	// FE-3: the entry of the bone list that overrides each bone, the first
+	// one as G2_Find_Bone_In_List finds it, instead of a search of the list
+	// per bone (the transform changes no bone number of the list)
+	int overrideIndex[G2_MAX_OVERRIDE_INDEXES];
+	if (boneCount > 0 && boneCount <= G2_MAX_OVERRIDE_INDEXES)
+	{
+		for (i=0; i<boneCount; i++)
+		{
+			overrideIndex[i] = -1;
+		}
+		for (i=(int)rootBoneList.size()-1; i>=0; i--)
+		{
+			if ((unsigned)rootBoneList[i].boneNumber < (unsigned)boneCount)
+			{
+				overrideIndex[rootBoneList[i].boneNumber] = i;
+			}
+		}
+		TB.overrideIndex = overrideIndex;
+		TB.numOverrideIndexes = boneCount;
+	}
+	TB.frameCache = G2_FrameCache(ghoul2, header, header->numBones);
 
 	G2_TransformBone (TB);
 	// now set up the bolt positions for those bolts required.
@@ -1310,6 +1448,20 @@ void R_ResetRenderableSurfaces( void ) {
 	numRenderableSurfaces = 0;
 }
 
+// a surface whose skin surface G2_SkinSurfaces has not looked up yet
+#define G2_SKIN_SURFACE_UNKNOWN	(-2)
+
+// the index of the first surface of the skin with this name, -1: none
+static int G2_FindSkinSurface( const skin_t *skin, const char *surfaceName ) {
+	for ( int j = 0 ; j < skin->numSurfaces ; j++ ) {
+		// the names have both been lowercased
+		if ( !strcmp( skin->surfaces[j]->name, surfaceName ) ) {
+			return j;
+		}
+	}
+	return -1;
+}
+
 // set up each surface ready for rendering in the back end
 void RenderSurfaces(CRenderSurface &RS)
 {
@@ -1343,33 +1495,25 @@ void RenderSurfaces(CRenderSurface &RS)
 		}
 		else if ( RS.skin )
 		{
-			shader_t	**cached = NULL;
+			int		j;
 
-			if ( RS.skinShaders && (unsigned)surface->thisSurfaceIndex < (unsigned)RS.currentModel->mdxm->numSurfaces )
+			// match the surface name to something in the skin file
+			const int surfaceIndex = surface->thisSurfaceIndex;
+			if ( RS.skinSurfaces && (unsigned)surfaceIndex < (unsigned)RS.currentModel->mdxm->numSurfaces )
 			{
-				cached = &RS.skinShaders[surface->thisSurfaceIndex];
+				// FE-3: looked up the first time this surface is drawn with this skin
+				int &skinSurface = RS.skinSurfaces[surfaceIndex];
+				if ( skinSurface == G2_SKIN_SURFACE_UNKNOWN )
+				{
+					skinSurface = G2_FindSkinSurface( RS.skin, surfInfo->name );
+				}
+				j = skinSurface;
 			}
-			shader = cached ? *cached : NULL;
-			if ( !shader )
+			else
 			{
-				int		j;
-
-				// match the surface name to something in the skin file
-				shader = tr.defaultShader;
-				for ( j = 0 ; j < RS.skin->numSurfaces ; j++ )
-				{
-					// the names have both been lowercased
-					if ( !strcmp( RS.skin->surfaces[j]->name, surfInfo->name ) )
-					{
-						shader = RS.skin->surfaces[j]->shader;
-						break;
-					}
-				}
-				if ( cached )
-				{
-					*cached = shader;
-				}
+				j = G2_FindSkinSurface( RS.skin, surfInfo->name );
 			}
+			shader = ( j >= 0 ) ? RS.skin->surfaces[j]->shader : tr.defaultShader;
 		}
 		else
 		{
@@ -1438,55 +1582,6 @@ void RenderSurfaces(CRenderSurface &RS)
 	}
 }
 #endif //!DEDICATED
-
-// Go through the model and deal with just the surfaces that are tagged as bolt on points - this is for the server side skeleton construction
-void ProcessModelBoltSurfaces(int surfaceNum, surfaceInfo_v &rootSList,
-					mdxaBone_v &bonePtr, model_t *currentModel, int lod, boltInfo_v &boltList)
-{
-	int			i;
-	int			offFlags = 0;
-
-	// back track and get the surfinfo struct for this surface
-	mdxmSurface_t			*surface = (mdxmSurface_t *)G2_FindSurface((void *)currentModel, surfaceNum, 0);
-	mdxmHierarchyOffsets_t	*surfIndexes = (mdxmHierarchyOffsets_t *)((byte *)currentModel->mdxm + sizeof(mdxmHeader_t));
-	mdxmSurfHierarchy_t		*surfInfo = (mdxmSurfHierarchy_t *)((byte *)surfIndexes + surfIndexes->offsets[surface->thisSurfaceIndex]);
-
-	// see if we have an override surface in the surface list
-	surfaceInfo_t	*surfOverride = G2_FindOverrideSurface(surfaceNum, rootSList);
-
-	// really, we should use the default flags for this surface unless it's been overriden
-	offFlags = surfInfo->flags;
-
-	// set the off flags if we have some
-	if (surfOverride)
-	{
-		offFlags = surfOverride->offFlags;
-	}
-
-	// is this surface considered a bolt surface?
-	if (surfInfo->flags & G2SURFACEFLAG_ISBOLT)
-	{
-		// well alrighty then. Lets see if there is a bolt that is attempting to use it
-		int boltNum = G2_Find_Bolt_Surface_Num(boltList, surfaceNum, 0);
-		// yes - ok, processing time.
-		if (boltNum != -1)
-		{
-			G2_ProcessSurfaceBolt(bonePtr, surface, boltNum, boltList, surfOverride, currentModel);
-		}
-	}
-
-	// if we are turning off all descendants, then stop this recursion now
-	if (offFlags & G2SURFACEFLAG_NODESCENDANTS)
-	{
-		return;
-	}
-
-	// now recursively call for the children
-	for (i=0; i< surfInfo->numChildren; i++)
-	{
-		ProcessModelBoltSurfaces(surfInfo->childIndexes[i], rootSList, bonePtr, currentModel, lod, boltList);
-	}
-}
 
 
 // build the used bone list so when doing bone transforms we can determine if we need to do it or not
@@ -1570,102 +1665,221 @@ void G2_ConstructUsedBoneList(CConstructBoneList &CBL)
 	}
 }
 
-// FE-3: the caches keyed by a model or skin pointer hold for one generation
-// of the model slots and skins; R_ModelInit, R_SVModelInit and R_InitSkins
-// start a new one (R_Init calls R_InitSkins, then R_ModelInit). No test runs
-// these three calls: the Ghoul2 tests do not link tr_model.cpp or
-// tr_image.cpp, and call G2_InvalidateModelCaches themselves in their place.
-static int g2ModelGeneration;
+/*
+==============
+G2_SurfaceCache
 
-void G2_InvalidateModelCaches( void )
+FE-3: the used bone list of a model (G2_ConstructUsedBoneList) and its bolt
+surfaces (G2_FindBoltSurfaces) come from a walk of the surface hierarchy of
+its mesh, from its root surface, with its surface overrides. They do not
+depend on time, and these seldom change (a model change, a dismemberment):
+the model keeps them, and they are walked again only when the mesh, the root
+surface or an override differs from what they were made from. The used bone
+list is the one each skeleton build made before, root bone included when the
+root surface is the first one.
+==============
+*/
+static g2SurfaceCache_t &G2_SurfaceCache( CGhoul2Info &ghoul2, model_t *currentModel )
 {
-	g2ModelGeneration++;
+	g2SurfaceCache_t		&cache = ghoul2.mCache.surfaces;
+	const surfaceInfo_v		&slist = ghoul2.mSlist;
+	size_t					i;
+
+	bool valid = cache.generation == g2CacheGeneration
+		&& cache.model == currentModel
+		&& cache.surfaceRoot == ghoul2.mSurfaceRoot
+		&& cache.slistKey.size() == 2 * slist.size();
+	for (i = 0; valid && i < slist.size(); i++)
+	{
+		valid = cache.slistKey[2 * i] == slist[i].surface && cache.slistKey[2 * i + 1] == slist[i].offFlags;
+	}
+	if (valid)
+	{
+		return cache;
+	}
+
+	cache.generation = g2CacheGeneration;
+	cache.model = currentModel;
+	cache.surfaceRoot = ghoul2.mSurfaceRoot;
+	cache.slistKey.resize(2 * slist.size());
+	for (i = 0; i < slist.size(); i++)
+	{
+		cache.slistKey[2 * i] = slist[i].surface;
+		cache.slistKey[2 * i + 1] = slist[i].offFlags;
+	}
+
+	// construct a list of all bones used by this model - this makes the bone transform go a bit faster since it will dump out bones
+	// that aren't being used. - NOTE this will screw up any models that have surfaces turned off where the lower surfaces aren't.
+	const model_t *animModel = R_GetModelByHandle(currentModel->mdxm->animIndex);
+	const int numBones = animModel->mdxa->numBones;
+	cache.usedBones.assign(numBones > 0 ? numBones : 1, 0);
+	CConstructBoneList	CBL(ghoul2.mSurfaceRoot,
+		&cache.usedBones[0],
+		ghoul2.mSlist,
+		currentModel,
+		ghoul2.mBlist
+		);
+	G2_ConstructUsedBoneList(CBL);
+	if (!ghoul2.mSurfaceRoot)
+	{
+		// make sure the root bone is marked as being referenced
+		cache.usedBones[0] = 1;
+	}
+
+	cache.boltsBuilt = false;
+	return cache;
 }
 
-// FE-3: the list of the bones the surfaces of this model use (plus the root
-// bone without a root surface), built by G2_ConstructUsedBoneList only when
-// its inputs changed since the last skeleton build of this instance: the
-// model, the root surface and the surface overrides (G2_FindOverrideSurface
-// reads the surface number and the flags of the first match; comparing the
-// whole list in order covers every change, whatever made it). The list
-// depends on nothing else, so the skeleton comes out the same, stale bones
-// included.
-static int *G2_GetUsedBoneList(CGhoul2Info &ghoul2, model_t *currentModel, int numBones)
+// Go through the model and find just the surfaces that are tagged as bolt on points and have a bolt, in walk order
+// (G2_ProcessBoltSurfaces gives them their position) - this is for the server side skeleton construction
+static void G2_FindBoltSurfaces(int surfaceNum, CGhoul2Info &ghoul2, model_t *currentModel, vector<g2BoltSurface_t> &boltSurfaces)
 {
-	const surfaceInfo_v	&slist = ghoul2.mSlist;
-	const surfaceInfo_v	&cached = ghoul2.mBoneUsedSlist;
-	bool				valid = ghoul2.mBoneUsedGeneration == g2ModelGeneration
-							&& ghoul2.mBoneUsedModel == currentModel
-							&& ghoul2.mBoneUsedRoot == ghoul2.mSurfaceRoot
-							&& ghoul2.mBoneUsedCache.size() == (size_t)numBones
-							&& cached.size() == slist.size();
+	int			i;
+	int			offFlags = 0;
 
-	for (size_t i = 0; valid && i < slist.size(); i++)
+	// back track and get the surfinfo struct for this surface
+	mdxmSurface_t			*surface = (mdxmSurface_t *)G2_FindSurface((void *)currentModel, surfaceNum, 0);
+	mdxmHierarchyOffsets_t	*surfIndexes = (mdxmHierarchyOffsets_t *)((byte *)currentModel->mdxm + sizeof(mdxmHeader_t));
+	mdxmSurfHierarchy_t		*surfInfo = (mdxmSurfHierarchy_t *)((byte *)surfIndexes + surfIndexes->offsets[surface->thisSurfaceIndex]);
+
+	// see if we have an override surface in the surface list
+	surfaceInfo_t	*surfOverride = G2_FindOverrideSurface(surfaceNum, ghoul2.mSlist);
+
+	// really, we should use the default flags for this surface unless it's been overriden
+	offFlags = surfInfo->flags;
+
+	// set the off flags if we have some
+	if (surfOverride)
 	{
-		valid = cached[i].surface == slist[i].surface && cached[i].offFlags == slist[i].offFlags;
+		offFlags = surfOverride->offFlags;
 	}
 
+	// is this surface considered a bolt surface?
+	if (surfInfo->flags & G2SURFACEFLAG_ISBOLT)
+	{
+		// well alrighty then. Lets see if there is a bolt that is attempting to use it
+		int boltNum = G2_Find_Bolt_Surface_Num(ghoul2.mBltlist, surfaceNum, 0);
+		// yes - ok, processing time.
+		if (boltNum != -1)
+		{
+			g2BoltSurface_t boltSurface;
+			boltSurface.surfaceNum = surfaceNum;
+			boltSurface.surface = surface;
+			boltSurface.boltNum = boltNum;
+			boltSurface.overrideIndex = surfOverride ? (int)(surfOverride - &ghoul2.mSlist[0]) : -1;
+			boltSurfaces.push_back(boltSurface);
+		}
+	}
+
+	// if we are turning off all descendants, then stop this recursion now
+	if (offFlags & G2SURFACEFLAG_NODESCENDANTS)
+	{
+		return;
+	}
+
+	// now recursively call for the children
+	for (i=0; i< surfInfo->numChildren; i++)
+	{
+		G2_FindBoltSurfaces(surfInfo->childIndexes[i], ghoul2, currentModel, boltSurfaces);
+	}
+}
+
+/*
+==============
+G2_ProcessBoltSurfaces
+
+The position of each bolt on a surface of the model's hierarchy (the
+original surfaces, LOD 0), from the bones of its last build. The surfaces
+come from the cache of the model (FE-3): which ones the walk finds also
+depends on the bolt list.
+==============
+*/
+static void G2_ProcessBoltSurfaces(CGhoul2Info &ghoul2, model_t *currentModel)
+{
+	g2SurfaceCache_t	&cache = G2_SurfaceCache(ghoul2, currentModel);
+	const boltInfo_v	&bolts = ghoul2.mBltlist;
+	size_t				i;
+
+	bool valid = cache.boltsBuilt && cache.boltKey.size() == bolts.size();
+	for (i = 0; valid && i < bolts.size(); i++)
+	{
+		valid = cache.boltKey[i] == bolts[i].surfaceNumber;
+	}
 	if (!valid)
 	{
-		ghoul2.mBoneUsedCache.assign(numBones, 0);
-
-		CConstructBoneList	CBL(ghoul2.mSurfaceRoot,
-			&ghoul2.mBoneUsedCache[0],
-			ghoul2.mSlist,
-			currentModel,
-			ghoul2.mBlist
-			);
-
-		G2_ConstructUsedBoneList(CBL);
-
-		if (!ghoul2.mSurfaceRoot)
+		cache.boltKey.resize(bolts.size());
+		for (i = 0; i < bolts.size(); i++)
 		{
-			// make sure the root bone is marked as being referenced
-			ghoul2.mBoneUsedCache[0] = 1;
+			cache.boltKey[i] = bolts[i].surfaceNumber;
 		}
-
-		ghoul2.mBoneUsedSlist = slist;
-		ghoul2.mBoneUsedModel = currentModel;
-		ghoul2.mBoneUsedRoot = ghoul2.mSurfaceRoot;
-		ghoul2.mBoneUsedGeneration = g2ModelGeneration;
+		cache.boltSurfaces.clear();
+		G2_FindBoltSurfaces(ghoul2.mSurfaceRoot, ghoul2, currentModel, cache.boltSurfaces);
+		cache.boltsBuilt = true;
 	}
 
-	return &ghoul2.mBoneUsedCache[0];
+	for (i = 0; i < cache.boltSurfaces.size(); i++)
+	{
+		const g2BoltSurface_t &boltSurface = cache.boltSurfaces[i];
+		G2_ProcessSurfaceBolt(ghoul2.mTempBoneList, (mdxmSurface_t *)boltSurface.surface, boltSurface.boltNum, ghoul2.mBltlist,
+			boltSurface.overrideIndex >= 0 ? &ghoul2.mSlist[boltSurface.overrideIndex] : NULL, currentModel);
+	}
 }
 
 #ifndef DEDICATED
-// FE-3: the shader the skin gives each surface of the model, by surface
-// index, for RenderSurfaces: it used to compare the surface name with each
-// name of the skin, on every surface drawn in every frame. An entry is
-// filled the first time the surface is drawn (the first match, or the
-// default shader, as before), so it holds the same pointer the search
-// returns. Skins never change once registered, so the table only depends on
-// the skin and the model; it is cleared when the instance is drawn with
-// another one, and when the model slots and skins are reused.
-static shader_t **G2_GetSkinShaders(CGhoul2Info &ghoul2, const skin_t *skin, const model_t *currentModel)
+/*
+==============
+G2_SkinSurfaces
+
+FE-3: RenderSurfaces gives a surface the shader of the first surface of the
+skin with the same name, found by comparing the name with each one in turn,
+for every surface drawn in every view. Which skin surface that is depends
+only on the skin and on the mesh: the model keeps it for each of its
+surfaces, looked up the first time the surface is drawn with that skin. The
+shader is still read from the skin.
+==============
+*/
+static int *G2_SkinSurfaces(CGhoul2Info &ghoul2, const skin_t *skin, const model_t *currentModel)
 {
-	const int numSurfaces = currentModel->mdxm->numSurfaces;
+	g2SkinCache_t	&cache = ghoul2.mCache.skin;
+	const int		numSurfaces = currentModel->mdxm->numSurfaces;
 
 	if (numSurfaces <= 0)
 	{
 		return NULL;
 	}
-
-	if (ghoul2.mSkinShaderGeneration != g2ModelGeneration
-		|| ghoul2.mSkinShaderSkin != skin
-		|| ghoul2.mSkinShaderModel != currentModel
-		|| ghoul2.mSkinShaderCache.size() != (size_t)numSurfaces)
+	if (cache.generation != g2CacheGeneration || cache.skin != skin || cache.model != currentModel
+		|| cache.skinSurface.size() != (size_t)numSurfaces)
 	{
-		ghoul2.mSkinShaderCache.assign(numSurfaces, NULL);
-		ghoul2.mSkinShaderSkin = skin;
-		ghoul2.mSkinShaderModel = currentModel;
-		ghoul2.mSkinShaderGeneration = g2ModelGeneration;
+		cache.skinSurface.assign(numSurfaces, G2_SKIN_SURFACE_UNKNOWN);
+		cache.generation = g2CacheGeneration;
+		cache.skin = skin;
+		cache.model = currentModel;
 	}
-
-	return (shader_t **)&ghoul2.mSkinShaderCache[0];
+	return &cache.skinSurface[0];
 }
-#endif
+#endif // !DEDICATED
 
+
+// The list G2_Sort_Models fills, on the stack for the few models an instance
+// usually has (FE-3: no allocation per skeleton build)
+#define G2_MODEL_LIST_STACK	16
+
+static int *G2_ModelListAlloc(CGhoul2Info_v &ghoul2, int *stackList)
+{
+	if (ghoul2.size() <= G2_MODEL_LIST_STACK)
+	{
+		return stackList;
+	}
+	return (int*)Z_Malloc((int)ghoul2.size() * 4, TAG_GHOUL2, qtrue);
+}
+
+static void G2_ModelListFree(int *modelList, int *stackList)
+{
+	if (modelList != stackList)
+	{
+		Z_Free(modelList);
+	}
+}
 
 // sort all the ghoul models in this list so if they go in reference order. This will ensure the bolt on's are attached to the right place
 // on the previous model, since it ensures the model being attached to is built and rendered first.
@@ -1740,6 +1954,87 @@ const static mdxaBone_t		identityMatrix = {
 
 /*
 ==============
+G2_TransformModelBones
+
+The skeleton of a model at time: G2_TransformGhoulBones, then, where the
+cvars exist (a client, a listen server), the bone smoothing with the
+skeleton of the last build and the unsquash. G2_ConstructGhoulSkeleton and
+R_AddGhoulSurfaces had each their own copy of this.
+==============
+*/
+static void G2_TransformModelBones( CGhoul2Info &ghoul2, mdxaHeader_t *aHeader, int *boneUsedList, mdxaBone_t &rootMatrix, int time, int numBones )
+{
+	// the skeleton of the last build, for the smoothing: a buffer kept from
+	// one build to the next instead of a new vector each time
+	static mdxaBone_v oldBones;
+	const bool smooth = r_Ghoul2AnimSmooth&&r_Ghoul2AnimSmooth->value>0.005f&&r_Ghoul2AnimSmooth->value<0.995f;
+
+	if (smooth)
+	{
+		oldBones.assign(ghoul2.mTempBoneList.begin(), ghoul2.mTempBoneList.end());
+	}
+	// pre-transform all the bones of this model
+	G2_TransformGhoulBones( aHeader, boneUsedList, ghoul2.mBlist, ghoul2.mTempBoneList, ghoul2.mBltlist, rootMatrix, ghoul2, time, numBones);
+
+	if (smooth && oldBones.size())
+	{
+		// the cvar and the time do not change in the loop
+		const float smoothing = r_Ghoul2AnimSmooth->value;
+		const int refdefTime = tr.refdef.time;
+		int b;
+		for (b=0;b<numBones;b++)
+		{
+			if (refdefTime-ghoul2.mTempBoneList[b].first<200&&refdefTime-ghoul2.mTempBoneList[b].first>-200)
+			{
+				int k;
+				const float *oldM=&oldBones[b].second.matrix[0][0];
+				float *newM=&ghoul2.mTempBoneList[b].second.matrix[0][0];
+				for (k=0;k<12;k++,oldM++,newM++)
+				{
+					*newM=smoothing*(*oldM-*newM)+*newM;
+				}
+			}
+			ghoul2.mTempBoneList[b].first=refdefTime;
+		}
+	}
+
+	if (r_Ghoul2UnSqashAfterSmooth&&r_Ghoul2UnSqashAfterSmooth->value>0.5f)
+	{
+		mdxaSkelOffsets_t *offsets = (mdxaSkelOffsets_t *)((byte *)aHeader + sizeof(mdxaHeader_t));
+		// the base pose lengths kept with the frames of this animation (FE-3)
+		const g2FrameCache_t &frames = ghoul2.mCache.frames;
+		const float *baseLength = (numBones > 0 && frames.generation == g2CacheGeneration && frames.header == aHeader
+			&& frames.baseLength.size() >= (size_t)numBones) ? &frames.baseLength[0] : NULL;
+		int b;
+		for (b=0;b<numBones;b++)
+		{
+			// never true: every bone is unsquashed, those no surface uses
+			// too, whose stale matrix the bolts on them follow. Kept as it
+			// is: the FE-16 test ClientStaleBones checks it.
+			if (!boneUsedList)
+			{
+				continue;
+			}
+			mdxaSkel_t		*skel= (mdxaSkel_t *)((byte *)aHeader + sizeof(mdxaHeader_t) + offsets->offsets[b]);
+			mdxaBone_t tempMatrix;
+			Multiply_3x4Matrix(&tempMatrix,&ghoul2.mTempBoneList[b].second, &skel->BasePoseMat);
+			float maxl;
+			maxl=baseLength ? baseLength[b] : VectorLength(&skel->BasePoseMat.matrix[0][0]);
+			VectorNormalize(&tempMatrix.matrix[0][0]);
+			VectorNormalize(&tempMatrix.matrix[1][0]);
+			VectorNormalize(&tempMatrix.matrix[2][0]);
+
+			VectorScale(&tempMatrix.matrix[0][0],maxl,&tempMatrix.matrix[0][0]);
+			VectorScale(&tempMatrix.matrix[1][0],maxl,&tempMatrix.matrix[1][0]);
+			VectorScale(&tempMatrix.matrix[2][0],maxl,&tempMatrix.matrix[2][0]);
+			Multiply_3x4Matrix(&ghoul2.mTempBoneList[b].second,&tempMatrix,&skel->BasePoseMatInv);
+		}
+
+	}
+}
+
+/*
+==============
 R_AddGHOULSurfaces
 ==============
 */
@@ -1757,6 +2052,7 @@ void R_AddGhoulSurfaces( trRefEntity_t *ent ) {
 	model_t			*animModel;
 	int				modelCount;
 	int				*modelList;
+	int				modelListStack[G2_MODEL_LIST_STACK];
 	mdxaBone_t		rootMatrix;
 	bool			setNewOrigin = false;
 	CGhoul2Info_v	*ghoul2Ptr = G2API_GetGhoul2Model( ent->e.ghoul2 );
@@ -1836,7 +2132,7 @@ void R_AddGhoulSurfaces( trRefEntity_t *ent ) {
 	// don't add third_person objects if not in a portal
 	personalModel = (qboolean)R_IS_PERSONAL_MODEL( ent->e.renderfx );
 
-	modelList = (int*)Z_Malloc((int)ghoul2.size() * 4, TAG_GHOUL2, qtrue);
+	modelList = G2_ModelListAlloc(ghoul2, modelListStack);
 #ifndef DEDICATED
 	// set up lighting now that we know we aren't culled
 	if ( !personalModel || r_shadows->integer > 1 )
@@ -1901,9 +2197,8 @@ void R_AddGhoulSurfaces( trRefEntity_t *ent ) {
 
 				ghoul2[i].mSkelFrameNum = tr.refdef.time;
 
-				// construct a list of all bones used by this model - this makes the bone transform go a bit faster since it will dump out bones
-				// that aren't being used. - NOTE this will screw up any models that have surfaces turned off where the lower surfaces aren't.
-				boneUsedList = G2_GetUsedBoneList(ghoul2[i], currentModel, animModel->mdxa->numBones);
+				// the bones used by the surfaces of this model, from its cache (FE-3)
+				boneUsedList = &G2_SurfaceCache(ghoul2[i], currentModel).usedBones[0];
 
 				if (ghoul2[i].mTempBoneList.size() != (size_t)animModel->mdxa->numBones+1)
 				{
@@ -1937,61 +2232,8 @@ void R_AddGhoulSurfaces( trRefEntity_t *ent ) {
 					}
 				}
 
-				mdxaBone_v oldBones;
-				if (r_Ghoul2AnimSmooth&&r_Ghoul2AnimSmooth->value>0.005f&&r_Ghoul2AnimSmooth->value<0.995f)
-				{
-					oldBones=ghoul2[i].mTempBoneList;
-				}
-				// pre-transform all the bones of this model
-				G2_TransformGhoulBones( aHeader, boneUsedList, ghoul2[i].mBlist, ghoul2[i].mTempBoneList, ghoul2[i].mBltlist, rootMatrix, ghoul2[i], tr.refdef.time, animModel->mdxa->numBones);
-				if (oldBones.size())
-				{
-					int b;
-					for (b=0;b<animModel->mdxa->numBones;b++)
-					{
-						if (r_Ghoul2AnimSmooth&&r_Ghoul2AnimSmooth->value>0.005f&&r_Ghoul2AnimSmooth->value<0.995f)
-						{
-							if (tr.refdef.time-ghoul2[i].mTempBoneList[b].first<200&&tr.refdef.time-ghoul2[i].mTempBoneList[b].first>-200)
-							{
-								int k;
-								float *oldM=&oldBones[b].second.matrix[0][0];
-								float *newM=&ghoul2[i].mTempBoneList[b].second.matrix[0][0];
-								for (k=0;k<12;k++,oldM++,newM++)
-								{
-									*newM=r_Ghoul2AnimSmooth->value*(*oldM-*newM)+*newM;
-								}
-							}
-							ghoul2[i].mTempBoneList[b].first=tr.refdef.time;
-						}
-					}
-				}
-
-				if (r_Ghoul2UnSqashAfterSmooth&&r_Ghoul2UnSqashAfterSmooth->value>0.5f)
-				{
-					mdxaSkelOffsets_t *offsets = (mdxaSkelOffsets_t *)((byte *)aHeader + sizeof(mdxaHeader_t));
-					int b;
-					for (b=0;b<animModel->mdxa->numBones;b++)
-					{
-						if (!boneUsedList)
-						{
-							continue;
-						}
-						mdxaSkel_t		*skel= (mdxaSkel_t *)((byte *)aHeader + sizeof(mdxaHeader_t) + offsets->offsets[b]);
-						mdxaBone_t tempMatrix;
-						Multiply_3x4Matrix(&tempMatrix,&ghoul2[i].mTempBoneList[b].second, &skel->BasePoseMat);
-						float maxl;
-						maxl=VectorLength(&skel->BasePoseMat.matrix[0][0]);
-						VectorNormalize(&tempMatrix.matrix[0][0]);
-						VectorNormalize(&tempMatrix.matrix[1][0]);
-						VectorNormalize(&tempMatrix.matrix[2][0]);
-
-						VectorScale(&tempMatrix.matrix[0][0],maxl,&tempMatrix.matrix[0][0]);
-						VectorScale(&tempMatrix.matrix[1][0],maxl,&tempMatrix.matrix[1][0]);
-						VectorScale(&tempMatrix.matrix[2][0],maxl,&tempMatrix.matrix[2][0]);
-						Multiply_3x4Matrix(&ghoul2[i].mTempBoneList[b].second,&tempMatrix,&skel->BasePoseMatInv);
-					}
-
-				}
+				// pre-transform all the bones of this model, smooth and unsquash them
+				G2_TransformModelBones(ghoul2[i], aHeader, boneUsedList, rootMatrix, tr.refdef.time, animModel->mdxa->numBones);
 			}
 			//
 			// compute LOD
@@ -2011,12 +2253,12 @@ void R_AddGhoulSurfaces( trRefEntity_t *ent ) {
 			if ( ghoul2[i].mFlags & GHOUL2_NORENDER)// /*temp ->*/|| ( ghoul2[i].mModelBoltLink == -1 && ent->e.renderfx & RF_ALPHA_FADE ))
 			{
 				// if we didn't render it, then we should still go sort out all the bolt surfaces in the model
-				ProcessModelBoltSurfaces(ghoul2[i].mSurfaceRoot, ghoul2[i].mSlist, ghoul2[i].mTempBoneList, currentModel, whichLod, ghoul2[i].mBltlist);
+				G2_ProcessBoltSurfaces(ghoul2[i], currentModel);
 			}
 			else
 			{ // start the walk of the surface hierarchy
-				shader_t **skinShaders = skin ? G2_GetSkinShaders(ghoul2[i], skin, currentModel) : NULL;
-				CRenderSurface RS(ghoul2[i].mSurfaceRoot, ghoul2[i].mSlist, cust_shader, fogNum, personalModel, ghoul2[i].mTempBoneList, ent->e.renderfx, skin, skinShaders, currentModel, whichLod, ghoul2[i].mBltlist);
+				CRenderSurface RS(ghoul2[i].mSurfaceRoot, ghoul2[i].mSlist, cust_shader, fogNum, personalModel, ghoul2[i].mTempBoneList, ent->e.renderfx, skin, currentModel, whichLod, ghoul2[i].mBltlist);
+				RS.skinSurfaces = skin ? G2_SkinSurfaces(ghoul2[i], skin, currentModel) : NULL;
 				RenderSurfaces(RS);
 			}
 
@@ -2025,7 +2267,7 @@ void R_AddGhoulSurfaces( trRefEntity_t *ent ) {
 
 		}
 	}
-	Z_Free(modelList);
+	G2_ModelListFree(modelList, modelListStack);
 #endif
 }
 
@@ -2042,6 +2284,7 @@ void G2_ConstructGhoulSkeleton( CGhoul2Info_v &ghoul2, const int frameNum, const
 	model_t			*animModel;
 	int				modelCount;
 	int				*modelList;
+	int				modelListStack[G2_MODEL_LIST_STACK];
 	bool			setNewOrigin = false;
 	mdxaBone_t		rootMatrix;
 
@@ -2091,7 +2334,7 @@ void G2_ConstructGhoulSkeleton( CGhoul2Info_v &ghoul2, const int frameNum, const
 		}
 	}
 
-	modelList = (int*)Z_Malloc((int)ghoul2.size() * 4, TAG_GHOUL2, qtrue);
+	modelList = G2_ModelListAlloc(ghoul2, modelListStack);
 	// order sort the ghoul 2 models so bolt ons get bolted to the right model
 	G2_Sort_Models(ghoul2, modelList, &modelCount);
 
@@ -2116,17 +2359,16 @@ void G2_ConstructGhoulSkeleton( CGhoul2Info_v &ghoul2, const int frameNum, const
 			}
 			else
 			{
-				char *psFilename = ghoul2[i].mFileName;
-				currentModel = R_GetModelByHandle(RE_RegisterModel(psFilename));
+				// RE_RegisterModel( mFileName ), looked up once (FE-3)
+				currentModel = R_GetModelByHandle(G2_RegisteredModel(ghoul2[i]));
 			}
 			animModel =  R_GetModelByHandle(currentModel->mdxm->animIndex);
 			aHeader = animModel->mdxa;
 
 			ghoul2[i].mSkelFrameNum = frameNum;
 
-			// construct a list of all bones used by this model - this makes the bone transform go a bit faster since it will dump out bones
-			// that aren't being used. - NOTE this will screw up any models that have surfaces turned off where the lower surfaces aren't.
-			boneUsedList = G2_GetUsedBoneList(ghoul2[i], currentModel, animModel->mdxa->numBones);
+			// the bones used by the surfaces of this model, from its cache (FE-3)
+			boneUsedList = &G2_SurfaceCache(ghoul2[i], currentModel).usedBones[0];
 
 			if (ghoul2[i].mTempBoneList.size() != (size_t)animModel->mdxa->numBones+1)
 			{
@@ -2161,72 +2403,18 @@ void G2_ConstructGhoulSkeleton( CGhoul2Info_v &ghoul2, const int frameNum, const
 				}
 			}
 
-			mdxaBone_v oldBones;
-			if (r_Ghoul2AnimSmooth&&r_Ghoul2AnimSmooth->value>0.005f&&r_Ghoul2AnimSmooth->value<0.995f)
-			{
-				oldBones=ghoul2[i].mTempBoneList;
-			}
-			// pre-transform all the bones of this model
-			G2_TransformGhoulBones( aHeader, boneUsedList, ghoul2[i].mBlist, ghoul2[i].mTempBoneList, ghoul2[i].mBltlist, rootMatrix, ghoul2[i], frameNum, animModel->mdxa->numBones);
-
-			if (oldBones.size())
-			{
-				int b;
-				for (b=0;b<animModel->mdxa->numBones;b++)
-				{
-					if (r_Ghoul2AnimSmooth&&r_Ghoul2AnimSmooth->value>0.005f&&r_Ghoul2AnimSmooth->value<0.995f)
-					{
-						if (tr.refdef.time-ghoul2[i].mTempBoneList[b].first<200&&tr.refdef.time-ghoul2[i].mTempBoneList[b].first>-200)
-						{
-							int k;
-							float *oldM=&oldBones[b].second.matrix[0][0];
-							float *newM=&ghoul2[i].mTempBoneList[b].second.matrix[0][0];
-							for (k=0;k<12;k++,oldM++,newM++)
-							{
-								*newM=r_Ghoul2AnimSmooth->value*(*oldM-*newM)+*newM;
-							}
-						}
-						ghoul2[i].mTempBoneList[b].first=tr.refdef.time;
-					}
-				}
-			}
-
-			if (r_Ghoul2UnSqashAfterSmooth&&r_Ghoul2UnSqashAfterSmooth->value>0.5f)
-			{
-				mdxaSkelOffsets_t *offsets = (mdxaSkelOffsets_t *)((byte *)aHeader + sizeof(mdxaHeader_t));
-				int b;
-				for (b=0;b<animModel->mdxa->numBones;b++)
-				{
-					if (!boneUsedList)
-					{
-						continue;
-					}
-					mdxaSkel_t		*skel= (mdxaSkel_t *)((byte *)aHeader + sizeof(mdxaHeader_t) + offsets->offsets[b]);
-					mdxaBone_t tempMatrix;
-					Multiply_3x4Matrix(&tempMatrix,&ghoul2[i].mTempBoneList[b].second, &skel->BasePoseMat);
-					float maxl;
-					maxl=VectorLength(&skel->BasePoseMat.matrix[0][0]);
-					VectorNormalize(&tempMatrix.matrix[0][0]);
-					VectorNormalize(&tempMatrix.matrix[1][0]);
-					VectorNormalize(&tempMatrix.matrix[2][0]);
-
-					VectorScale(&tempMatrix.matrix[0][0],maxl,&tempMatrix.matrix[0][0]);
-					VectorScale(&tempMatrix.matrix[1][0],maxl,&tempMatrix.matrix[1][0]);
-					VectorScale(&tempMatrix.matrix[2][0],maxl,&tempMatrix.matrix[2][0]);
-					Multiply_3x4Matrix(&ghoul2[i].mTempBoneList[b].second,&tempMatrix,&skel->BasePoseMatInv);
-				}
-
-			}
+			// pre-transform all the bones of this model, smooth and unsquash them
+			G2_TransformModelBones(ghoul2[i], aHeader, boneUsedList, rootMatrix, frameNum, animModel->mdxa->numBones);
 
 			// call function that will go through the main model and generate all the bolts required
-			ProcessModelBoltSurfaces(ghoul2[i].mSurfaceRoot, ghoul2[i].mSlist, ghoul2[i].mTempBoneList, currentModel, 0, ghoul2[i].mBltlist);
+			G2_ProcessBoltSurfaces(ghoul2[i], currentModel);
 
 			// go through all the generated surfaces and create their bolt info if we need it.
 			G2_ProcessGeneratedSurfaceBolts(ghoul2[i], ghoul2[i].mTempBoneList, currentModel);
 
 		}
 	}
-	Z_Free(modelList);
+	G2_ModelListFree(modelList, modelListStack);
 	return;
 }
 

@@ -113,6 +113,98 @@ typedef vector <pair<int,mdxaBone_t> > mdxaBone_v;
 #define		GHOUL2_NOMODEL	 0x004
 #define		GHOUL2_NEWORIGIN 0x008
 
+/*
+FE-3: what the engine keeps from one skeleton build of a model to the next,
+to skip work whose result cannot have changed. These are engine-side only
+(the modules hold nothing but g2handle_t), never saved nor sent. Each cache
+records what it was computed from and is checked against it before use, so
+the results stay bit for bit those of the code without it: see the cache
+functions in tr_ghoul2.cpp and G2_API.cpp.
+
+g2CacheGeneration (G2_local.h) changes whenever the renderer's model, shader
+or skin registry starts over: a new model_t, skin_t or shader_t can then
+take the address of a freed one, so a cache from an older generation is
+never used again.
+*/
+struct model_s;
+struct skin_s;
+
+// A surface of the hierarchy that a bolt is on (G2_FindBoltSurfaces)
+struct g2BoltSurface_t {
+	int			surfaceNum;
+	const void	*surface;		// the mdxmSurface_t of LOD 0
+	int			boltNum;		// index in mBltlist
+	int			overrideIndex;	// index in mSlist of the surface's override, -1: none
+};
+
+// What a model's mesh, root surface and surface overrides decide
+struct g2SurfaceCache_t {
+	int				generation;		// g2CacheGeneration it was built in, 0: never
+	const model_s	*model;			// the mesh (model_t) it was built for
+	int				surfaceRoot;
+	vector<int>		slistKey;		// surface and offFlags of each mSlist entry
+	vector<int>		usedBones;		// the used bone list (G2_ConstructUsedBoneList)
+
+	// and, with the bolt list, the bolt surfaces
+	bool			boltsBuilt;
+	vector<int>		boltKey;		// surfaceNumber of each mBltlist entry
+	vector<g2BoltSurface_t> boltSurfaces;
+
+	g2SurfaceCache_t() : generation(0), model(0), surfaceRoot(0), boltsBuilt(false) {}
+};
+
+// The decompressed animation frames G2_TransformBone used last, per bone
+#define G2_FRAME_CACHE_SLOTS 4
+struct g2BoneFrames_t {
+	int			frame[G2_FRAME_CACHE_SLOTS];	// -1: empty
+	unsigned	lastUse[G2_FRAME_CACHE_SLOTS];	// build count, the oldest is replaced
+	mdxaBone_t	bone[G2_FRAME_CACHE_SLOTS];
+};
+
+struct g2FrameCache_t {
+	int				generation;		// g2CacheGeneration it was filled in, 0: never
+	const void		*header;		// the animation (mdxaHeader_t) it holds frames of
+	unsigned		builds;			// skeleton builds that used it
+	vector<g2BoneFrames_t> bones;	// one per bone of the animation
+	vector<float>	baseLength;		// per bone, the length of the first row of its base pose (the unsquash scale)
+
+	g2FrameCache_t() : generation(0), header(0), builds(0) {}
+};
+
+// Which skin surface gives each surface of the mesh its shader
+struct g2SkinCache_t {
+	int				generation;		// g2CacheGeneration it was built in, 0: never
+	const skin_s	*skin;
+	const model_s	*model;			// the mesh
+	vector<int>		skinSurface;	// per surface: index in skin->surfaces, -1: none (default shader), -2: not looked up yet
+
+	g2SkinCache_t() : generation(0), skin(0), model(0) {}
+};
+
+struct g2ModelCache_t {
+	int				fileModelGeneration;	// g2CacheGeneration of fileModel, 0: not looked up
+	qhandle_t		fileModel;				// RE_RegisterModel( mFileName )
+	g2SurfaceCache_t	surfaces;
+	g2FrameCache_t		frames;
+	g2SkinCache_t		skin;
+
+	g2ModelCache_t() : fileModelGeneration(0), fileModel(0) {}
+	// a copy of a model (G2API_CopyGhoul2Instance, G2API_DuplicateGhoul2Instance,
+	// G2API_CopySpecificG2Model, a vector that grows) starts with nothing cached
+	g2ModelCache_t( const g2ModelCache_t & ) : fileModelGeneration(0), fileModel(0) {}
+	g2ModelCache_t &operator=( const g2ModelCache_t & ) {
+		Clear();
+		return *this;
+	}
+	// forget everything (the vectors keep their memory)
+	void Clear( void ) {
+		fileModelGeneration = 0;
+		surfaces.generation = 0;
+		frames.generation = 0;
+		skin.generation = 0;
+	}
+};
+
 // NOTE order in here matters. We save out from mModelindex to mFlags, but not the STL vectors that are at the top or the bottom.
 class CGhoul2Info
 {
@@ -139,21 +231,7 @@ public:
 	size_t				*mTransformedVertsArray;	// used to create an array of pointers to transformed verts per surface for collision detection
 	mdxaBone_v		mTempBoneList;
 	int				mSkin;
-// FE-3: the used bone list of the last skeleton build and what it was built
-// from (the model, its root surface, the surface overrides), see
-// G2_GetUsedBoneList in tr_ghoul2.cpp. Not saved: a load rebuilds it.
-	vector<int>		mBoneUsedCache;
-	surfaceInfo_v	mBoneUsedSlist;
-	const void		*mBoneUsedModel;
-	int				mBoneUsedRoot;
-	int				mBoneUsedGeneration;
-// FE-3: the shader the skin gives each surface of the model (shader_t *,
-// NULL until a frame draws the surface), for the last skin and model drawn,
-// see G2_GetSkinShaders in tr_ghoul2.cpp
-	vector<void *>	mSkinShaderCache;
-	const void		*mSkinShaderSkin;
-	const void		*mSkinShaderModel;
-	int				mSkinShaderGeneration;
+	g2ModelCache_t	mCache;		// FE-3 caches, see above
 
 	CGhoul2Info():
 	mModelindex(-1),
@@ -170,13 +248,7 @@ public:
 	mMeshFrameNum(-1),
 	mFlags(0),
 	mTransformedVertsArray(0),
-	mSkin(0),
-	mBoneUsedModel(0),
-	mBoneUsedRoot(0),
-	mBoneUsedGeneration(-1),
-	mSkinShaderSkin(0),
-	mSkinShaderModel(0),
-	mSkinShaderGeneration(-1)
+	mSkin(0)
 	{
 		mFileName[0] = 0;
 	}

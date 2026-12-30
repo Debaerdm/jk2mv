@@ -17,7 +17,7 @@ int			G2_GetSurfaceIndex(const char *fileName, const char *surfaceName);
 int			G2_IsSurfaceRendered(const char *fileName, const char *surfaceName, surfaceInfo_v &slist);
 
 // internal bone calls - G2_Bones.cpp
-qboolean	G2_Set_Bone_Angles(const char *fileName, boneInfo_v &blist, const char *boneName, const float *angles, const int flags,
+qboolean	G2_Set_Bone_Angles(CGhoul2Info &ghoul2, const char *boneName, const float *angles, const int flags,
 							   const Eorientations up, const Eorientations left, const Eorientations forward, qhandle_t *modelList,
 							   const int modelIndex, const int blendTime, const int currentTime);
 qboolean	G2_Remove_Bone (const char *fileName, boneInfo_v &blist, const char *boneName);
@@ -161,6 +161,13 @@ void		G2API_DuplicateGhoul2Instance(g2handle_t g2hFrom, g2handle_t *g2hToPtr);
 
 extern qboolean gG2_GBMNoReconstruct;
 extern qboolean gG2_GBMUseSPMethod;
+
+// FE-3 caches (see ghoul2_shared.h)
+extern int	g2CacheGeneration;
+// the renderer calls it when it starts its model, shader or skin registry over
+void		G2Cache_NewGeneration( void );
+// RE_RegisterModel( ghoul2.mFileName ), looked up once per generation
+qhandle_t	G2_RegisteredModel( CGhoul2Info &ghoul2 );
 // From tr_ghoul2.cpp
 void		G2_ConstructGhoulSkeleton( CGhoul2Info_v &ghoul2, const int frameNum, const qhandle_t *modelList, bool checkForNewOrigin, const vec3_t angles, const vec3_t position, const vec3_t scale, bool modelSet);
 #ifdef MDX_FORMAT_H	// the mesh types, from tr_local.h

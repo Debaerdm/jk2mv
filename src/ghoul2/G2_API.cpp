@@ -39,6 +39,29 @@ static int				maxModelIndex[2];
 // game/cgame context
 bool RicksCrazyOnServer;
 
+// FE-3: the generation of the renderer's model, shader and skin registries
+// the caches of the Ghoul2 models were built in (see ghoul2_shared.h)
+int g2CacheGeneration = 1;
+
+void G2Cache_NewGeneration( void ) {
+	g2CacheGeneration++;
+	if ( g2CacheGeneration <= 0 ) {	// 0 marks a cache that holds nothing
+		g2CacheGeneration = 1;
+	}
+}
+
+// Within a generation, RE_RegisterModel gives a name the same handle every
+// time: the hash keeps the names of the models that failed to load too
+qhandle_t G2_RegisteredModel( CGhoul2Info &ghoul2 ) {
+	g2ModelCache_t &cache = ghoul2.mCache;
+
+	if ( cache.fileModelGeneration != g2CacheGeneration ) {
+		cache.fileModel = RE_RegisterModel( ghoul2.mFileName );
+		cache.fileModelGeneration = g2CacheGeneration;
+	}
+	return cache.fileModel;
+}
+
 CGhoul2Info_v *G2API_GetGhoul2Model(g2handle_t g2h) {
 	CGhoul2Info_m::iterator ghlIt = ghoultable[RicksCrazyOnServer].find(g2h);
 
@@ -111,6 +134,7 @@ int G2API_InitGhoul2Model(g2handle_t *g2hPtr, const char *fileName, int modelInd
 			// fau - what about remaining fields?
 			G2_Init_Bone_List(it->mBlist);
 			G2_Init_Bolt_List(it->mBltlist);
+			it->mCache.Clear();	// another model goes in this slot
 			it->mCustomShader = customShader;
 			it->mCustomSkin = customSkin;
 			Q_strncpyz(it->mFileName, fileName, sizeof(it->mFileName));
@@ -324,6 +348,7 @@ qboolean G2API_RemoveGhoul2Model(g2handle_t *g2hPtr, const int modelIndex)
 	ghlInfo.mBlist.clear();
 	ghlInfo.mBltlist.clear();
 	ghlInfo.mSlist.clear();
+	ghlInfo.mCache.Clear();
 
 	// set us to be the 'not active' state
 	ghlInfo.mModelindex = -1;
@@ -577,7 +602,7 @@ qboolean G2API_SetBoneAngles(g2handle_t g2h, const int modelIndex, const char *b
 
 		// ensure we flush the cache
 		ghlInfo.mSkelFrameNum = 0;
-		return G2_Set_Bone_Angles(ghlInfo.mFileName, ghlInfo.mBlist, boneName, angles, flags, up, left, forward, modelList, ghlInfo.mModelindex, blendTime, currentTime);
+		return G2_Set_Bone_Angles(ghlInfo, boneName, angles, flags, up, left, forward, modelList, ghlInfo.mModelindex, blendTime, currentTime);
 	}
 	return qfalse;
 }
@@ -776,6 +801,22 @@ void G2API_DetachEnt(int *boltInfo)
 qboolean gG2_GBMNoReconstruct;
 qboolean gG2_GBMUseSPMethod;
 
+// G2API_GetBoltMatrix turns each bolt matrix by these angles (FE-3: the
+// matrix is built once, not at each call)
+static const mdxaBone_t *G2_BoltRotation( void )
+{
+	static mdxaBone_t	rotMat;
+	static qboolean		built;
+
+	if (!built)
+	{
+		vec3_t newangles = {0,270,0};
+		Create_Matrix(newangles, &rotMat);
+		built = qtrue;
+	}
+	return &rotMat;
+}
+
 qboolean G2API_GetBoltMatrix_SPMethod(g2handle_t g2h, const int modelIndex, const int boltIndex, mdxaBone_t *matrix, const vec3_t angles,
 							 const vec3_t position, const int frameNum, const qhandle_t *modelList, const vec3_t scale )
 {
@@ -895,9 +936,8 @@ qboolean G2API_GetBoltMatrix(g2handle_t g2h, const int modelIndex, const int bol
 			G2_GenerateWorldMatrix(angles, position);
 
 			// for some reason we get the end matrix rotated by 90 degrees
-			mdxaBone_t	rotMat, tempMatrix;
-			vec3_t		newangles = {0,270,0};
-			Create_Matrix(newangles, &rotMat);
+			mdxaBone_t	tempMatrix;
+			const mdxaBone_t *rotMat = G2_BoltRotation();
 			// make the model space matrix we have for this bolt into a world matrix
 //			Multiply_3x4Matrix(matrix, &worldMatrix,use);
 			Multiply_3x4Matrix(&tempMatrix, &worldMatrix,use);
@@ -906,7 +946,7 @@ qboolean G2API_GetBoltMatrix(g2handle_t g2h, const int modelIndex, const int bol
 			origin[1] = tempMatrix.matrix[1][3];
 			origin[2] = tempMatrix.matrix[2][3];
 			tempMatrix.matrix[0][3] = tempMatrix.matrix[1][3] = tempMatrix.matrix[2][3] = 0;
-			Multiply_3x4Matrix(matrix, &tempMatrix, &rotMat);
+			Multiply_3x4Matrix(matrix, &tempMatrix, rotMat);
 			matrix->matrix[0][3] = origin[0];
 			matrix->matrix[1][3] = origin[1];
 			matrix->matrix[2][3] = origin[2];

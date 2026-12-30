@@ -4365,6 +4365,7 @@ Ghoul2 Insert Start
 */
 	memset(hitMatReg, 0, sizeof(hitMatReg));
 	hitMatCount = 0;
+	G2Cache_NewGeneration();
 /*
 Ghoul2 Insert End
 */

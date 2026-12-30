@@ -275,7 +275,8 @@ void ResetModels( void ) {
 	modelMemory.clear();
 	modelHandles.clear();
 	tr.numModels = 0;
-	G2_InvalidateModelCaches();	// as R_ModelInit does
+	// as R_ModelInit does: a new model can take the address of a freed one
+	G2Cache_NewGeneration();
 	model_t *bad = AllocModel();	// the default model, type MOD_BAD
 	Q_strncpyz( bad->name, "** BAD MODEL **", sizeof( bad->name ) );
 }

@@ -3,25 +3,25 @@
 // The reference tests (test_ghoul2.cpp) check that the skeletons and draw
 // surfaces stay bit for bit what they were; these check when each cache is
 // reused and when it is rebuilt, on the synthetic models of the harness:
-//  - the used bone list (CGhoul2Info::mBoneUsedCache) holds across frames
+//  - the used bone list (mCache.surfaces.usedBones) holds across frames
 //    and animation changes, and is rebuilt when the surfaces, the root
 //    surface, the model or the model slots change, each one alone, whatever
 //    path builds the skeleton (a bolt, a collision, the renderer);
-//  - each instance keeps its own, copies included;
+//  - each instance keeps its own, and a copy starts with nothing cached;
 //  - a skeleton built with the caches is bit for bit the one built without;
-//  - the skin shader table (CGhoul2Info::mSkinShaderCache) holds across
+//  - the table of skin surfaces (mCache.skin.skinSurface) holds across
 //    frames and is rebuilt for another skin, the instance's or the entity's,
 //    for another model with the same skin, and for new model slots and
 //    skins; each instance keeps its own.
 //
 // A cache hit is told from a rebuild by a mark: the test writes a value the
-// cache never holds (2 in a used bone list, a shader no skin names in a skin
-// table); a hit keeps it, a rebuild clears it.
+// cache never holds there (2 in a used bone list, another surface of the skin
+// in a skin table); a hit keeps it, a rebuild clears it.
 //
 // Not tested here: that R_ModelInit, R_SVModelInit and R_InitSkins start a
 // new generation. The harness does not link tr_model.cpp or tr_image.cpp
 // (it has its own model and skin registry), so the tests call
-// G2_InvalidateModelCaches where those functions would.
+// G2Cache_NewGeneration where those functions would.
 
 #include <gtest/gtest.h>
 #include "ghoul2_harness.h"
@@ -172,7 +172,7 @@ protected:
 		CGhoul2Info_v &ghoul2 = G2( h );
 		for ( size_t i = 0; i < ghoul2.size(); i++ ) {
 			Hit( h, i );
-			std::vector<int> &used = ghoul2[i].mBoneUsedCache;
+			std::vector<int> &used = ghoul2[i].mCache.surfaces.usedBones;
 			ASSERT_FALSE( used.empty() );
 			size_t b = 0;
 			while ( b < used.size() && used[b] != 1 ) {
@@ -185,7 +185,7 @@ protected:
 
 	// Whether model i kept its mark (then clears it)
 	static bool Hit( g2handle_t h, size_t i ) {
-		std::vector<int> &used = G2( h )[i].mBoneUsedCache;
+		std::vector<int> &used = G2( h )[i].mCache.surfaces.usedBones;
 		for ( size_t b = 0; b < used.size(); b++ ) {
 			if ( used[b] == kMark ) {
 				used[b] = 1;
@@ -200,13 +200,13 @@ protected:
 	static std::vector<std::vector<int> > Fresh( g2handle_t h, int time ) {
 		CGhoul2Info_v copy = G2( h );
 		for ( size_t i = 0; i < copy.size(); i++ ) {
-			copy[i].mBoneUsedGeneration = -1;
-			copy[i].mBoneUsedCache.clear();
+			copy[i].mCache.Clear();
+			copy[i].mCache.surfaces.usedBones.clear();
 		}
 		G2_ConstructGhoulSkeleton( copy, time, NULL, true, kNoAngles, vec3_origin, kNoScale, false );
 		std::vector<std::vector<int> > lists;
 		for ( size_t i = 0; i < copy.size(); i++ ) {
-			lists.push_back( copy[i].mBoneUsedCache );
+			lists.push_back( copy[i].mCache.surfaces.usedBones );
 		}
 		return lists;
 	}
@@ -216,7 +216,7 @@ protected:
 		std::vector<std::vector<int> > lists;
 		CGhoul2Info_v &ghoul2 = G2( h );
 		for ( size_t i = 0; i < ghoul2.size(); i++ ) {
-			lists.push_back( ghoul2[i].mBoneUsedCache );
+			lists.push_back( ghoul2[i].mCache.surfaces.usedBones );
 			for ( size_t b = 0; b < lists.back().size(); b++ ) {
 				if ( lists.back()[b] == kMark ) {
 					lists.back()[b] = 1;
@@ -344,7 +344,7 @@ TEST_F( Ghoul2Cache, UsedBonesFollowTheSurfaces ) {
 	EXPECT_EQ( torso, Cached( handle ) );
 
 	// new model slots (the call R_ModelInit makes): every list is rebuilt
-	G2_InvalidateModelCaches();
+	G2Cache_NewGeneration();
 	Mark( handle );
 	BuildThroughBolt( handle, bolts.rHand, kT0 + 160 );
 	EXPECT_FALSE( Hit( handle, 0 ) );
@@ -440,7 +440,7 @@ TEST_F( Ghoul2Cache, UsedBonesKeepTheRootBone ) {
 	// root bone of the second instance, every surface on, is the reference
 	BuildThroughBolt( handle, bolts.lumbar, kT0 );
 	BuildThroughBolt( handle2, bolts2.lumbar, kT0 );
-	EXPECT_EQ( rootOnly, G2( handle )[0].mBoneUsedCache );
+	EXPECT_EQ( rootOnly, G2( handle )[0].mCache.surfaces.usedBones );
 	ASSERT_FALSE( G2( handle )[0].mTempBoneList.empty() );
 	ASSERT_FALSE( G2( handle2 )[0].mTempBoneList.empty() );
 	const mdxaBone_t &root = G2( handle )[0].mTempBoneList[0].second;
@@ -451,7 +451,7 @@ TEST_F( Ghoul2Cache, UsedBonesKeepTheRootBone ) {
 	Mark( handle );
 	BuildThroughBolt( handle, bolts.lumbar, kT0 + 16 );
 	EXPECT_TRUE( Hit( handle, 0 ) );
-	EXPECT_EQ( rootOnly, G2( handle )[0].mBoneUsedCache );
+	EXPECT_EQ( rootOnly, G2( handle )[0].mCache.surfaces.usedBones );
 }
 
 // Another model in the slot of a removed one (G2API_InitGhoul2Model takes
@@ -484,7 +484,7 @@ TEST_F( Ghoul2Cache, CachesFollowTheModel ) {
 	ASSERT_TRUE( G2( handle )[0].mSlist.empty() );
 	ASSERT_EQ( 0, G2( handle )[0].mSurfaceRoot );
 	Mark( handle );
-	G2( handle )[0].mSkinShaderCache[torso] = Shader( "test/mark" );
+	G2( handle )[0].mCache.skin.skinSurface[torso] = 1;	// the head's
 	Render( handle, kT0 + 16, blue );
 	EXPECT_FALSE( Hit( handle, 0 ) );
 	EXPECT_TRUE( Hit( handle, 1 ) );
@@ -528,10 +528,15 @@ TEST_F( Ghoul2Cache, UsedBonesPerInstance ) {
 		EXPECT_EQ( second, Cached( handle2 ) );
 	}
 
-	// a copy starts with the lists of its source, then goes its own way
+	// a copy starts with nothing cached, makes the lists of its source, then
+	// goes its own way
 	g2handle_t copy = 0;
 	G2API_DuplicateGhoul2Instance( handle, &copy );
 	ASSERT_NE( 0, copy );
+	for ( size_t i = 0; i < G2( copy ).size(); i++ ) {
+		EXPECT_EQ( 0, G2( copy )[i].mCache.surfaces.generation );
+	}
+	BuildThroughBolt( copy, bolts.rHand, kT0 + 88 );
 	EXPECT_EQ( first, Cached( copy ) );
 	ASSERT_TRUE( G2API_SetSurfaceOnOff( copy, "cloak", G2SURFACEFLAG_OFF ) );
 	Mark( handle );
@@ -602,7 +607,7 @@ TEST_F( Ghoul2Cache, SameBonesWithoutCache ) {
 			if ( e == 1 ) {
 				CGhoul2Info_v &ghoul2 = G2( handle2 );
 				for ( size_t i = 0; i < ghoul2.size(); i++ ) {
-					ghoul2[i].mBoneUsedGeneration = -1;
+					ghoul2[i].mCache.Clear();
 				}
 			}
 			if ( k % 3 == 0 ) {
@@ -618,12 +623,12 @@ TEST_F( Ghoul2Cache, SameBonesWithoutCache ) {
 		// the change made the instance without caches use other bones
 		const CGhoul2Info &uncached = G2( handle2 )[0];
 		if ( k == 3 || k == 5 || k == 9 || k == 10 || k == 11 || k == 13 || k == 15 ) {
-			EXPECT_NE( lastUsed, uncached.mBoneUsedCache ) << "frame " << k;
+			EXPECT_NE( lastUsed, uncached.mCache.surfaces.usedBones ) << "frame " << k;
 		}
 		if ( k == 5 || k == 11 || k == 15 ) {
 			EXPECT_EQ( lastLength, uncached.mSlist.size() ) << "frame " << k;
 		}
-		lastUsed = uncached.mBoneUsedCache;
+		lastUsed = uncached.mCache.surfaces.usedBones;
 		lastLength = uncached.mSlist.size();
 
 		char an[64], bn[64];
@@ -638,25 +643,27 @@ TEST_F( Ghoul2Cache, SameBonesWithoutCache ) {
 	}
 }
 
-// The skin shader table of an instance: filled by the frames that draw the
-// surfaces, reused by the next ones, rebuilt for another skin (the
-// instance's, the entity's) and for new model slots and skins
+// The skin table of an instance (which surface of the skin gives each surface
+// of the model its shader): filled by the frames that draw the surfaces,
+// reused by the next ones, rebuilt for another skin (the instance's, the
+// entity's) and for new model slots and skins. Each skin has a second surface
+// for the marks, that a stale table would show.
 TEST_F( Ghoul2Cache, SkinShadersFollowTheSkin ) {
 	ASSERT_TRUE( g2t::SetupCharacter( &handle, kT0, &bolts ) );
 	static const char *const bluePairs[] = { "torso", "skins/blue_torso", "head", "skins/blue_head" };
-	static const char *const redPairs[] = { "torso", "skins/red_torso" };
-	static const char *const bladePairs[] = { "blade", "skins/blue_blade" };
+	static const char *const redPairs[] = { "torso", "skins/red_torso", "not_in_the_model", "skins/red_mark" };
+	static const char *const bladePairs[] = { "blade", "skins/blue_blade", "not_in_the_model", "skins/blade_mark" };
 	const qhandle_t blue = Skin( "skins/blue", bluePairs, 4 );
-	const qhandle_t red = Skin( "skins/red", redPairs, 2 );
-	const qhandle_t blade = Skin( "skins/blade", bladePairs, 2 );
+	const qhandle_t red = Skin( "skins/red", redPairs, 4 );
+	const qhandle_t blade = Skin( "skins/blade", bladePairs, 4 );
 	const int torso = Surface( handle, 0, "torso" ), head = Surface( handle, 0, "head" );
 	const int hips = Surface( handle, 0, "hips" ), bladeSurface = Surface( handle, 1, "blade" );
 	ASSERT_GE( torso, 0 );
 	ASSERT_GE( head, 0 );
 	ASSERT_GE( hips, 0 );
 	ASSERT_GE( bladeSurface, 0 );
-	shader_t *const mark = Shader( "test/mark" );
-	std::vector<void *> &table = G2( handle )[0].mSkinShaderCache;
+	std::vector<int> &table = G2( handle )[0].mCache.skin.skinSurface;
+	const int mark = 1;	// the second surface of each skin
 
 	// no skin, no table: the shaders of the model file
 	Render( handle, kT0 );
@@ -671,13 +678,14 @@ TEST_F( Ghoul2Cache, SkinShadersFollowTheSkin ) {
 	EXPECT_EQ( "skins/blue_head", Drawn( handle, 0, head ) );
 	EXPECT_EQ( "<default>", Drawn( handle, 0, hips ) );
 	ASSERT_GT( table.size(), (size_t)torso );
-	EXPECT_EQ( (void *)Shader( "skins/blue_torso" ), table[torso] );
-	EXPECT_EQ( (void *)tr.defaultShader, table[hips] );
+	EXPECT_EQ( 0, table[torso] );
+	EXPECT_EQ( 1, table[head] );
+	EXPECT_EQ( -1, table[hips] );	// not in the skin
 
 	// reused by the next frame
 	table[torso] = mark;
 	Render( handle, kT0 + 32 );
-	EXPECT_EQ( "test/mark", Drawn( handle, 0, torso ) );
+	EXPECT_EQ( "skins/blue_head", Drawn( handle, 0, torso ) );
 	EXPECT_EQ( "skins/blue_head", Drawn( handle, 0, head ) );
 
 	// another skin: the table starts again
@@ -690,13 +698,13 @@ TEST_F( Ghoul2Cache, SkinShadersFollowTheSkin ) {
 	EXPECT_EQ( "skins/blue_torso", Drawn( handle, 0, torso ) );
 
 	// the entity's skin, for the prop (the character keeps its own)
-	EXPECT_TRUE( G2( handle )[1].mSkinShaderCache.empty() );
+	EXPECT_TRUE( G2( handle )[1].mCache.skin.skinSurface.empty() );
 	Render( handle, kT0 + 80, blade );
 	EXPECT_EQ( "skins/blue_blade", Drawn( handle, 1, bladeSurface ) );
 	EXPECT_EQ( "skins/blue_torso", Drawn( handle, 0, torso ) );
-	G2( handle )[1].mSkinShaderCache[bladeSurface] = mark;
+	G2( handle )[1].mCache.skin.skinSurface[bladeSurface] = mark;
 	Render( handle, kT0 + 96, blade );
-	EXPECT_EQ( "test/mark", Drawn( handle, 1, bladeSurface ) );
+	EXPECT_EQ( "skins/blade_mark", Drawn( handle, 1, bladeSurface ) );
 	Render( handle, kT0 + 112, red );		// another entity skin
 	EXPECT_EQ( "<default>", Drawn( handle, 1, bladeSurface ) );
 	Render( handle, kT0 + 128, blade );
@@ -704,7 +712,7 @@ TEST_F( Ghoul2Cache, SkinShadersFollowTheSkin ) {
 
 	// new model slots and skins (the call R_InitSkins and R_ModelInit make)
 	table[torso] = mark;
-	G2_InvalidateModelCaches();
+	G2Cache_NewGeneration();
 	Render( handle, kT0 + 144 );
 	EXPECT_EQ( "skins/blue_torso", Drawn( handle, 0, torso ) );
 }
@@ -735,11 +743,11 @@ TEST_F( Ghoul2Cache, SkinShadersPerInstance ) {
 	}
 
 	// a mark in the table of the second stays there
-	G2( handle2 )[0].mSkinShaderCache[head] = Shader( "test/mark" );
+	G2( handle2 )[0].mCache.skin.skinSurface[head] = 0;	// the torso's
 	Render( handle2, kT0 + 64 );
 	Render( handle, kT0 + 64, 0, false );
 	EXPECT_EQ( "skins/blue_head", Drawn( handle, 0, head ) );
-	EXPECT_EQ( "test/mark", Drawn( handle2, 0, head ) );
+	EXPECT_EQ( "skins/red_torso", Drawn( handle2, 0, head ) );
 }
 
 } // namespace

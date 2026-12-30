@@ -1519,7 +1519,7 @@ void R_SVModelInit()
 
 	tr.numModels = 0;
 	memset(mhHashTable, 0, sizeof(mhHashTable));
-	G2_InvalidateModelCaches();
+	G2Cache_NewGeneration();
 
 	mod = GenericAllocModel();
 	mod->type = MOD_BAD;
@@ -1535,12 +1535,12 @@ void R_ModelInit( void ) {
 
 	// leave a space for NULL model
 	tr.numModels = 0;
-	G2_InvalidateModelCaches();
 /*
 Ghoul2 Insert Start
 */
 
 	memset(mhHashTable, 0, sizeof(mhHashTable));
+	G2Cache_NewGeneration();
 /*
 Ghoul2 Insert End
 */
