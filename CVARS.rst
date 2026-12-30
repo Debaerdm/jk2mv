@@ -952,6 +952,46 @@ Server-Side
 
 ..
 
+:Name: sv_fps
+:Valid: 1-1000
+:Default: "20"
+:Description:
+   Server frames per second: the game runs every 1000 / sv_fps ms, and a
+   client gets at most one snapshot per server frame. Values above 1000
+   count as 1000 (they used to hang the server).
+
+   A 40 Hz server, for competitive play, runs the game and can send
+   snapshots every 25 ms instead of 50: hits, movement and what players see
+   of each other are updated twice as often. Set:
+
+   | ``sv_fps 40``
+   | ``sv_maxSnaps 40``: the default, 30, caps the snapshots at 30 a second.
+   | ``sv_enforceSnaps 1``: every client gets 40 snapshots a second,
+     whatever its own "snaps" (jk2mv clients ask for 30).
+   | ``sv_minRate 50000``: a client gets fewer snapshots when 40 x (message
+     size + 48 bytes) is more than its "rate", and the menus of the
+     original game offer 4000, 5000 and 25000; 50000 fits messages of up to
+     1.2 KB, more than twice the average snapshot measured below.
+
+   The cost, measured with ``tools/bench/svramp.py`` on a desktop PC (16
+   threads) shared with other work, with 31 bots and
+   ``sv_benchBotSnapshots 1`` on ffa_bespin and ffa_ns_streets: a frame
+   takes about as long at 40 Hz as at 20 Hz (a median of 7.1 to 7.7 ms
+   against 7.1 to 8.0 ms), so the server is busy twice as much, 28 to 31 %
+   of one CPU core instead of 14 to 16 %. The slowest frames (99th
+   percentile) take 8.6 to 9.3 ms, 34 to 37 % of the 25 ms a frame has,
+   against 8.9 to 10.4 ms, 18 to 21 % of 50 ms, at 20 Hz, and no frame
+   runs late; while the other work kept the machine 90 % busy, it was
+   14.5 ms and 8 frames out of 1200 ran late. Each client receives 14 to
+   18 KB of snapshots a second (40 of 370 to 460 bytes) instead of 9.3 to
+   9.5 KB (20 of 480 to 490 bytes), plus the packet headers. Bots think and
+   move in every server frame, so their cost doubles at 40 Hz; human
+   players move with the commands they send, whatever sv_fps, so a server
+   of players pays less than this for 40 Hz. Mods may count time in 50 ms
+   server frames: try a mod at 40 Hz before using it there.
+
+..
+
 :Name: sv_hibernateFps
 :Values: Integer >= 0
 :Default: "4"
