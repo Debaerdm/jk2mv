@@ -374,7 +374,9 @@ static void R_SelectDlights( const refdef_t *fd ) {
 		}
 	}
 
-	const int numKept = R_DlightSelect( lights, count, MAX_DLIGHTS, views, numViews, history, chosen );
+	// NULL without lights: GCC (-Wmaybe-uninitialized) would take the
+	// array, nothing of which is set then, for read uninitialized
+	const int numKept = R_DlightSelect( count > 0 ? lights : NULL, count, MAX_DLIGHTS, views, numViews, history, chosen );
 	if ( numKept < count ) {
 		for ( int i = 0; i < numKept; i++ ) {
 			keep[i] = tr.refdef.dlights[chosen[i]];
