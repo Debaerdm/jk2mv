@@ -315,17 +315,17 @@ Avant tout code (toi, un week-end) : BM-3 et BM-4, décrits au §5.
 
 **Serveur**
 
-- **Commande de base :**
-  `jk2mvded +set dedicated 1 +set sv_maxclients 32 +set sv_fps 20 +set sv_hibernateFps 0 +set g_gametype 0 +set fraglimit 0 +set timelimit 0 +set logfile 2 +map ffa_bespin +exec load.cfg`
-- **load.cfg :** paliers de 8, 16, 24 puis 31 bots, `addbot <nom> 4` + `wait 40` entre chaque bot, puis `wait 1200` et `serverstats` (après BM-7). Refaire la série à `sv_fps 40`.
+- **Rampe :** `tools/bench/svramp.py <jk2mvded> --maps ffa_bespin,ffa_ns_streets --fps 20,40` lance le dédié (`dedicated 1`, `sv_maxclients 32`, `sv_hibernateFps 0`, `g_gametype 0`, `fraglimit 0`, `timelimit 0`, `logfile 1`), ajoute les bots par paliers de 0, 8, 16, 24 puis 31 et lit `serverstats` par rcon après 10 s de mise en place et 30 s de mesure. Il écrit un CSV par palier et dit où le p99 franchit 25 %, 50 % et 100 % du budget. Le mode d'emploi est en tête du script.
 - **Pièges, tous vérifiés :**
   - les bots ne comptent pas comme joueurs, donc sans `sv_hibernateFps 0` le serveur hiberne à 4 Hz ;
   - sans `dedicated 1`, le serveur envoie des heartbeats aux masters publics ;
   - au-delà de 32 arguments `+`, les suivants sont ignorés silencieusement : passer par `+exec` ;
   - ajouter les bots sans `wait` les fait expulser pour « overflow » ;
+  - rcon ne prend qu'un paquet par seconde et par adresse, après 10 d'un coup : un `addbot` par paquet toutes les 0,25 s n'a fait entrer que 16 bots sur 31 ;
+  - une écriture qui attend le disque bloque la frame : avec `logfile 2` et la console écrite dans un fichier, un disque partagé très chargé a donné des frames de 7 et 11 s ;
   - une ERR_DROP sort avec le code 0, il faut donc lire le log.
 - **CPU avant BM-7 :** `typeperf "\Process(jk2mvded)\% Processor Time" -si 1`, puis ms par frame = CPU% × 10 / sv_fps.
-- **Les bots ne testent ni l'encodage ni le netchan.** Ajouter `sv_benchBotSnapshots 1` (BM-9), puis des clients headless (BM-10) avec une IP de loopback par client.
+- **Les bots ne testent ni l'encodage ni le netchan.** `sv_benchBotSnapshots 1` (BM-9, par défaut dans svramp.py) ajoute l'encodage de leurs snapshots ; le netchan attend des clients headless (BM-10) avec une IP de loopback par client.
 - **En CI :** soak sans assets sur BSP de 856 octets (BM-11), puis Callgrind en instructions par `SV_Frame` (BM-14), stable à environ 1 % près contre 10 à 30 % pour le temps mural.
 
 ## 6. Ce que toi seul peux faire
