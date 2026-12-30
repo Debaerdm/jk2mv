@@ -358,6 +358,13 @@ mv_apply_common_target_definitions(test_ghoul2_cache)
 target_link_libraries(test_ghoul2_cache PRIVATE ghoul2_harness GTest::gtest)
 gtest_discover_tests(test_ghoul2_cache DISCOVERY_MODE POST_BUILD)
 
+# Marks on the world (R_MarkFragments): the quick rejects against the plain
+# algorithm, bit for bit. The harness brings tr and the math library.
+add_executable(test_tr_marks test_tr_marks.cpp ${CMAKE_SOURCE_DIR}/src/renderer/tr_marks.cpp)
+mv_apply_common_target_definitions(test_tr_marks)
+target_link_libraries(test_tr_marks PRIVATE ghoul2_harness GTest::gtest_main)
+gtest_discover_tests(test_tr_marks DISCOVERY_MODE POST_BUILD)
+
 # The micro-benchmarks: run bench_ghoul2 by hand to time a change; ctest only
 # runs it briefly so that it keeps building and working (it never fails on
 # a time)

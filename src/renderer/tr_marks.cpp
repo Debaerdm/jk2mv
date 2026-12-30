@@ -136,6 +136,11 @@ void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **li
 		if (*listlength >= listsize) break;
 		//
 		surf = *mark;
+		// already looked at in another leaf, taken or not
+		if ( surf->viewCount == tr.viewCount ) {
+			mark++;
+			continue;
+		}
 		// check if the surface has NOIMPACT or NOMARKS set
 		if ( ( surf->shader->surfaceFlags & ( SURF_NOIMPACT | SURF_NOMARKS ) )
 			|| ( surf->shader->contentFlags & CONTENTS_FOG ) ) {
@@ -162,6 +167,55 @@ void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **li
 		}
 		mark++;
 	}
+}
+
+/*
+=================
+R_MarkPlanesBehind
+
+One bit for each of the first 32 planes that the point is not in front of.
+
+R_ChopPolyBehindPlane needs a point more than 0.5 in front of a plane to keep
+anything of a polygon, so a triangle whose three points share a bit leaves no
+fragment: there is no need to chop it. That half unit is also the margin for
+the rounding of the points that the chop adds.
+=================
+*/
+static unsigned R_MarkPlanesBehind( const vec3_t point, int numPlanes, vec3_t *normals, const float *dists ) {
+	unsigned	bits = 0;
+	int			i;
+
+	numPlanes = MIN( numPlanes, 32 );
+	for ( i = 0 ; i < numPlanes ; i++ ) {
+		// written this way so that a NaN counts as behind, as in the chop
+		if ( !( DotProduct( point, normals[i] ) - dists[i] > 0 ) ) {
+			bits |= 1u << i;
+		}
+	}
+	return bits;
+}
+
+/*
+=================
+R_MarkBoundsBehind
+
+True if the whole box is behind one of the planes.
+=================
+*/
+static qboolean R_MarkBoundsBehind( vec3_t bounds[2], int numPlanes, vec3_t *normals, const float *dists ) {
+	vec3_t	corner;
+	int		i, j;
+
+	for ( i = 0 ; i < numPlanes ; i++ ) {
+		// the corner that is the furthest in front of the plane
+		for ( j = 0 ; j < 3 ; j++ ) {
+			corner[j] = bounds[ normals[i][j] > 0 ][j];
+		}
+		if ( DotProduct( corner, normals[i] ) - dists[i] <= 0 ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
 }
 
 /*
@@ -225,6 +279,45 @@ static void R_AddMarkFragments(int numClipPoints, vec3_t clipPoints[2][MAX_VERTS
 
 /*
 =================
+R_AddGridTriangle
+
+Returns qfalse if there is no room for its fragment.
+=================
+*/
+static qboolean R_AddGridTriangle(const drawVert_t *a, const drawVert_t *b, const drawVert_t *c,
+				   float maxDot, const vec3_t projectionDir,
+				   int numPlanes, vec3_t *normals, float *dists,
+				   int maxPoints, vec3_t *pointBuffer,
+				   int maxFragments, markFragment_t *fragmentBuffer,
+				   int *returnedPoints, int *returnedFragments,
+				   vec3_t mins, vec3_t maxs) {
+	vec3_t	clipPoints[2][MAX_VERTS_ON_POLY];
+	vec3_t	v1, v2, normal;
+
+	VectorMA(a->xyz, MARKER_OFFSET, a->normal, clipPoints[0][0]);
+	VectorMA(b->xyz, MARKER_OFFSET, b->normal, clipPoints[0][1]);
+	VectorMA(c->xyz, MARKER_OFFSET, c->normal, clipPoints[0][2]);
+	// check the normal of this triangle
+	VectorSubtract(clipPoints[0][0], clipPoints[0][1], v1);
+	VectorSubtract(clipPoints[0][2], clipPoints[0][1], v2);
+	CrossProduct(v1, v2, normal);
+	VectorNormalizeFast(normal);
+	if (!(DotProduct(normal, projectionDir) < maxDot)) {
+		return qtrue;
+	}
+	if ( *returnedFragments + 1 > maxFragments ) {
+		return qfalse;
+	}
+	R_AddMarkFragments(3, clipPoints,
+					   numPlanes, normals, dists,
+					   maxPoints, pointBuffer,
+					   maxFragments, fragmentBuffer,
+					   returnedPoints, returnedFragments, mins, maxs);
+	return qtrue;
+}
+
+/*
+=================
 R_MarkFragments
 
 =================
@@ -240,15 +333,15 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 	vec3_t			normals[MAX_VERTS_ON_POLY+2];
 	float			dists[MAX_VERTS_ON_POLY+2];
 	vec3_t			clipPoints[2][MAX_VERTS_ON_POLY];
-	int				numClipPoints;
 	float			*v;
 	srfSurfaceFace_t *surf;
 	srfGridMesh_t	*cv;
 	drawVert_t		*dv;
-	vec3_t			normal;
 	vec3_t			projectionDir;
 	vec3_t			v1, v2;
 	int				*indexes;
+	unsigned		behind[2][MAX_GRID_SIZE];	// R_MarkPlanesBehind of two rows of a grid
+	unsigned		*row, *nextRow;
 
 	//increment view count for double check prevention
 	tr.viewCount++;
@@ -299,8 +392,24 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 		if (*surfaces[i] == SF_GRID) {
 
 			cv = (srfGridMesh_t *) surfaces[i];
+			// the leafs that the box touches often hold curves far from it
+			if ( R_MarkBoundsBehind( cv->meshBounds, numPlanes, normals, dists ) ) {
+				continue;
+			}
+			nextRow = behind[0];
+			for ( n = 0 ; n < cv->width ; n++ ) {
+				nextRow[n] = R_MarkPlanesBehind( cv->verts[n].xyz, numPlanes, normals, dists );
+			}
 			for ( m = 0 ; m < cv->height - 1 ; m++ ) {
+				row = nextRow;
+				nextRow = behind[ ( m + 1 ) & 1 ];
+				for ( n = 0 ; n < cv->width ; n++ ) {
+					nextRow[n] = R_MarkPlanesBehind( cv->verts[ ( m + 1 ) * cv->width + n ].xyz, numPlanes, normals, dists );
+				}
 				for ( n = 0 ; n < cv->width - 1 ; n++ ) {
+					// the diagonal is in both triangles
+					const unsigned	diagonal = nextRow[n] & row[n+1];
+
 					// We triangulate the grid and chop all triangles within
 					// the bounding planes of the to be projected polygon.
 					// LOD is not taken into account, not such a big deal though.
@@ -322,54 +431,23 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 					// so all triangles will still fit together.
 					// The 2 unit offset should avoid pretty much all LOD problems.
 
-					numClipPoints = 3;
-
 					dv = cv->verts + m * cv->width + n;
 
-					VectorCopy(dv[0].xyz, clipPoints[0][0]);
-					VectorMA(clipPoints[0][0], MARKER_OFFSET, dv[0].normal, clipPoints[0][0]);
-					VectorCopy(dv[cv->width].xyz, clipPoints[0][1]);
-					VectorMA(clipPoints[0][1], MARKER_OFFSET, dv[cv->width].normal, clipPoints[0][1]);
-					VectorCopy(dv[1].xyz, clipPoints[0][2]);
-					VectorMA(clipPoints[0][2], MARKER_OFFSET, dv[1].normal, clipPoints[0][2]);
-					// check the normal of this triangle
-					VectorSubtract(clipPoints[0][0], clipPoints[0][1], v1);
-					VectorSubtract(clipPoints[0][2], clipPoints[0][1], v2);
-					CrossProduct(v1, v2, normal);
-					VectorNormalizeFast(normal);
-					if (DotProduct(normal, projectionDir) < -0.1f) {
-						if ( returnedFragments + 1 > maxFragments ) {
-							return returnedFragments;	// not enough space for more fragments
-						}
-						// add the fragments of this triangle
-						R_AddMarkFragments(numClipPoints, clipPoints,
-										   numPlanes, normals, dists,
-										   maxPoints, pointBuffer,
-										   maxFragments, fragmentBuffer,
-										   &returnedPoints, &returnedFragments, mins, maxs);
+					if ( !( row[n] & diagonal )
+						&& !R_AddGridTriangle( &dv[0], &dv[cv->width], &dv[1], -0.1f, projectionDir,
+											   numPlanes, normals, dists,
+											   maxPoints, pointBuffer,
+											   maxFragments, fragmentBuffer,
+											   &returnedPoints, &returnedFragments, mins, maxs) ) {
+						return returnedFragments;	// not enough space for more fragments
 					}
-
-					VectorCopy(dv[1].xyz, clipPoints[0][0]);
-					VectorMA(clipPoints[0][0], MARKER_OFFSET, dv[1].normal, clipPoints[0][0]);
-					VectorCopy(dv[cv->width].xyz, clipPoints[0][1]);
-					VectorMA(clipPoints[0][1], MARKER_OFFSET, dv[cv->width].normal, clipPoints[0][1]);
-					VectorCopy(dv[cv->width+1].xyz, clipPoints[0][2]);
-					VectorMA(clipPoints[0][2], MARKER_OFFSET, dv[cv->width+1].normal, clipPoints[0][2]);
-					// check the normal of this triangle
-					VectorSubtract(clipPoints[0][0], clipPoints[0][1], v1);
-					VectorSubtract(clipPoints[0][2], clipPoints[0][1], v2);
-					CrossProduct(v1, v2, normal);
-					VectorNormalizeFast(normal);
-					if (DotProduct(normal, projectionDir) < -0.05f) {
-						if ( returnedFragments + 1 > maxFragments ) {
-							return returnedFragments;	// not enough space for more fragments
-						}
-						// add the fragments of this triangle
-						R_AddMarkFragments(numClipPoints, clipPoints,
-										   numPlanes, normals, dists,
-										   maxPoints, pointBuffer,
-										   maxFragments, fragmentBuffer,
-										   &returnedPoints, &returnedFragments, mins, maxs);
+					if ( !( nextRow[n+1] & diagonal )
+						&& !R_AddGridTriangle( &dv[1], &dv[cv->width], &dv[cv->width+1], -0.05f, projectionDir,
+											   numPlanes, normals, dists,
+											   maxPoints, pointBuffer,
+											   maxFragments, fragmentBuffer,
+											   &returnedPoints, &returnedFragments, mins, maxs) ) {
+						return returnedFragments;	// not enough space for more fragments
 					}
 				}
 			}
@@ -391,9 +469,15 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 			*/
 			indexes = (int *)( (byte *)surf + surf->ofsIndices );
 			for ( k = 0 ; k < surf->numIndices ; k += 3 ) {
+				unsigned	allBehind = ~0u;
+
 				for ( j = 0 ; j < 3 ; j++ ) {
 					v = surf->points[0] + VERTEXSIZE * indexes[k+j];;
 					VectorMA( v, MARKER_OFFSET, surf->plane.normal, clipPoints[0][j] );
+					allBehind &= R_MarkPlanesBehind( clipPoints[0][j], numPlanes, normals, dists );
+				}
+				if ( allBehind ) {
+					continue;
 				}
 				if ( returnedFragments + 1 > maxFragments ) {
 					return returnedFragments;	// not enough space for more fragments
