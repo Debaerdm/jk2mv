@@ -89,12 +89,109 @@ void SV_SendMessageToClient( msg_t *msg, client_t *client ) {
 }
 
 /*
+=============================================================================
+
+sv_benchBotSnapshots: bot snapshots encoded as for human clients
+
+Bots get no messages, the game reads their snapshots, so a load test with
+bots leaves out the encoding (entity deltas and Huffman), the main cost of
+each human client.  With sv_benchBotSnapshots 1, the snapshot built for a
+bot is also written into the message a human client would get, counted in
+serverstats and sv_statsLog, and dropped.  A bot is paced as
+SV_SendMessageToClient paces a client with the bot's snaps (its userinfo
+through sv_minSnaps, sv_maxSnaps and sv_enforceSnaps) and a rate that never
+holds a snapshot back, and deltas from the last snapshot encoded for it,
+as a client that acknowledges each snapshot before the next one.  That
+state is kept here: nothing of the client changes.
+
+=============================================================================
+*/
+
+typedef struct {
+	qboolean			valid;			// base is the last snapshot encoded for the bot
+	int					serverId;		// sv.serverId when it was encoded
+	int					nextTime;		// svs.time when the next one is due
+	clientSnapshot_t	base;			// its entities stay in the ring until they roll off
+} svBenchBot_t;
+
+static svBenchBot_t	svBenchBots[MAX_CLIENTS];
+
+/*
+=======================
+SV_BenchBotSnapshotsReset
+
+A bot takes the slot: its first snapshot is a full one, right away
+=======================
+*/
+void SV_BenchBotSnapshotsReset( int clientNum ) {
+	if ( clientNum >= 0 && clientNum < MAX_CLIENTS ) {
+		svBenchBots[clientNum].valid = qfalse;
+		svBenchBots[clientNum].nextTime = 0;
+	}
+}
+
+/*
+=======================
+SV_BenchBotSnapshot
+
+Writes the message a human client would get with the snapshot just built
+for this bot into msg (the reliable commands aside: bots read them as they
+come), when one is due, and counts it in serverstats. Returns how it was
+encoded (SVSTAT_SNAP_*), or -1 when none was due or it didn't fit.
+=======================
+*/
+int SV_BenchBotSnapshot( client_t *client, msg_t *msg ) {
+	svBenchBot_t		*bench = &svBenchBots[client - svs.clients];
+	clientSnapshot_t	*frame = &client->frames[client->netchan.outgoingSequence & PACKET_MASK];
+	clientSnapshot_t	*oldframe;
+	int					encoding, start;
+
+	if ( bench->serverId != sv.serverId ) {
+		// a new map or a map_restart: clients start again with a full snapshot
+		bench->valid = qfalse;
+		bench->serverId = sv.serverId;
+		bench->nextTime = svs.time;
+	}
+	if ( svs.time < bench->nextTime ) {
+		return -1;
+	}
+	bench->nextTime = svs.time + 1000 / SV_ClientSnaps( client );
+
+	if ( !bench->valid ) {
+		oldframe = NULL;
+		encoding = SVSTAT_SNAP_FULL;
+	} else if ( SV_SnapshotEntitiesRolledOff( bench->base.first_entity, svs.nextSnapshotEntities, svs.numSnapshotEntities ) ) {
+		oldframe = NULL;
+		encoding = SVSTAT_SNAP_FALLBACK;
+	} else {
+		oldframe = &bench->base;
+		encoding = SVSTAT_SNAP_DELTA;
+	}
+
+	MSG_WriteLong( msg, client->lastClientCommand );
+	start = msg->cursize;
+	SV_WriteSnapshot( client, frame, oldframe, oldframe ? 1 : 0, msg );
+	if ( msg->overflowed ) {
+		// dropped, as SV_SendClientSnapshot drops it: the next one deltas
+		// from the same base
+		return -1;
+	}
+
+	SVStats_AddSnapshot( &svStats.pending, encoding, msg->cursize - start, frame->num_entities );
+	bench->base = *frame;
+	bench->valid = qtrue;
+	return encoding;
+}
+
+/*
 =======================
 SV_SendClientSnapshotTimed
 
 timeBuild puts the building in the snapbuild stage of serverstats. Only
 SV_SendClientMessages asks for it: the other callers run inside a packet
-(SV_VerifyPaks_f), whose time includes the building, or at shutdown.
+(SV_VerifyPaks_f), whose time includes the building, or at shutdown. It
+also encodes the bots' snapshots for sv_benchBotSnapshots, whose time goes
+in the snapsend stage as the encoding of the other clients does.
 =======================
 */
 static void SV_SendClientSnapshotTimed( client_t *client, qboolean timeBuild ) {
@@ -119,6 +216,11 @@ static void SV_SendClientSnapshotTimed( client_t *client, qboolean timeBuild ) {
 	// bots need to have their snapshots build, but
 	// the query them directly without needing to be sent
 	if ( client->gentity && client->gentity->r.svFlags & SVF_BOT ) {
+		if ( timeBuild && sv_benchBotSnapshots->integer ) {
+			MSG_Init( &msg, msg_buf, sizeof( msg_buf ) );
+			msg.allowoverflow = qtrue;
+			SV_BenchBotSnapshot( client, &msg );
+		}
 		return;
 	}
 

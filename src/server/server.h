@@ -288,6 +288,7 @@ extern	cvar_t	*sv_autoRecord;
 extern	cvar_t	*sv_dynamicSnapshots;
 extern	cvar_t	*sv_snapshotEntityBudget;
 extern	cvar_t	*sv_statsLog;
+extern	cvar_t	*sv_benchBotSnapshots;
 
 // toggleable fixes
 extern	cvar_t	*mv_fixnamecrash;
@@ -388,6 +389,8 @@ void SV_WriteFrameToClient (client_t *client, msg_t *msg);
 void SV_SendMessageToClient( msg_t *msg, client_t *client );
 void SV_SendClientMessages( void );
 void SV_SendClientSnapshot( client_t *client );
+int SV_BenchBotSnapshot( client_t *client, msg_t *msg );
+void SV_BenchBotSnapshotsReset( int clientNum );
 
 // entry n of the snapshot entity ring
 static inline entityState_t *SV_SnapshotEntity( int n ) {

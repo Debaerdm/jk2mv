@@ -113,6 +113,7 @@ void SV_Init (void) {
 	sv_dynamicSnapshots = Cvar_Get("sv_dynamicSnapshots", "1", CVAR_ARCHIVE);
 	sv_snapshotEntityBudget = Cvar_Get("sv_snapshotEntityBudget", XSTRING(SNAPSHOT_ENTITY_BUDGET_DEFAULT), CVAR_ARCHIVE | CVAR_LATCH);
 	sv_statsLog = Cvar_Get("sv_statsLog", "0", CVAR_TEMP);
+	sv_benchBotSnapshots = Cvar_Get("sv_benchBotSnapshots", "0", CVAR_TEMP);
 
 	SP_Register("str_server",SP_REGISTER_REQUIRED);
 

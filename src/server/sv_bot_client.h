@@ -34,6 +34,7 @@ int SV_BotAllocateClient(void) {
 	// the slot may have held a player before
 	Com_Memset( &cl->usercmdBucket, 0, sizeof( cl->usercmdBucket ) );
 	Com_Memset( &cl->usercmdStats, 0, sizeof( cl->usercmdStats ) );
+	SV_BenchBotSnapshotsReset( i );
 
 	return i;
 }

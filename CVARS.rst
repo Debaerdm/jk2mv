@@ -909,6 +909,29 @@ Server-Side
 
 ..
 
+:Name: sv_benchBotSnapshots
+:Values: "0", "1"
+:Default: "0"
+:Description:
+   For load tests with bots. Bots get no network messages (the game module
+   reads their snapshots directly), so a server full of bots skips the
+   encoding of the snapshots (entity deltas and Huffman compression), the
+   main cost of each human client. With 1, the snapshot built for each bot
+   is also encoded into the message a human client would get, counted in
+   ``serverstats`` and ``sv_statsLog`` like the snapshots sent to clients
+   (``serverstats`` says so), then dropped: nothing is sent and the bots
+   play the same. A bot gets as many of them as a client with its "snaps"
+   setting would, through ``sv_minSnaps``, ``sv_maxSnaps`` and
+   ``sv_enforceSnaps`` (20 a second for the bots of the base game,
+   ``sv_fps`` with ``sv_enforceSnaps 1``), but the rate never holds one
+   back. Each is delta compressed against the previous one, as for a client
+   that acknowledges each snapshot before the next is sent: a client with a
+   high ping or lost packets gets somewhat larger deltas. Sending them
+   (netchan, packets) is not included. Not saved in the configuration.
+   ``tools/bench/svramp.py`` runs a whole bot ramp with it.
+
+..
+
 :Name: sv_enforceSnaps
 :Values: "0", "1"
 :Default: "0"

@@ -224,6 +224,9 @@ void SV_ServerStats_f( void ) {
 		s.snapshots ? (double)s.snapshotEntities / s.snapshots : 0.0 );
 	Com_Printf( "full snapshots: %.0f (%.0f after a lost delta base), %.1f KB\n", (double)s.fullSnapshots,
 		(double)s.fallbackSnapshots, s.fullSnapshotBytes / 1024.0 );
+	if ( sv_benchBotSnapshots->integer ) {
+		Com_Printf( "sv_benchBotSnapshots is on: the snapshots include the bots', encoded but not sent\n" );
+	}
 }
 
 #endif // SV_MAIN_STATS_H

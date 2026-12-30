@@ -58,6 +58,7 @@ cvar_t	*sv_autoRecord;
 cvar_t	*sv_dynamicSnapshots;
 cvar_t	*sv_snapshotEntityBudget;
 cvar_t	*sv_statsLog;
+cvar_t	*sv_benchBotSnapshots;
 
 // jk2mv's toggleable fixes
 cvar_t	*mv_fixnamecrash;

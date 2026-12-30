@@ -6,54 +6,17 @@
 
 /*
 ==================
-SV_WriteSnapshotToClient
+SV_WriteSnapshot
 
-Returns how the snapshot was encoded (SVSTAT_SNAP_*), for serverstats
+The svc_snapshot of the client's frame, delta compressed against oldframe,
+the frame of the message sent lastframe messages earlier, or whole without
+oldframe
 ==================
 */
-static int SV_WriteSnapshotToClient( client_t *client, msg_t *msg ) {
-	clientSnapshot_t	*frame, *oldframe;
-	int					lastframe;
+static void SV_WriteSnapshot( client_t *client, clientSnapshot_t *frame, clientSnapshot_t *oldframe,
+							int lastframe, msg_t *msg ) {
 	int					i;
 	int					snapFlags;
-	int					encoding;
-
-	// this is the snapshot we are creating
-	frame = &client->frames[ client->netchan.outgoingSequence & PACKET_MASK ];
-
-	// try to use a previous frame as the source for delta compressing the snapshot
-	if ( client->deltaMessage <= 0 || client->state != CS_ACTIVE ) {
-		// client is asking for a retransmit
-		oldframe = NULL;
-		lastframe = 0;
-		encoding = SVSTAT_SNAP_FULL;
-	} else if ( client->netchan.outgoingSequence - client->deltaMessage
-		>= (PACKET_BACKUP - 3) ) {
-		// client hasn't gotten a good message through in a long time
-		Com_DPrintf ("%s: Delta request from out of date packet.\n", client->name);
-		oldframe = NULL;
-		lastframe = 0;
-		encoding = SVSTAT_SNAP_FALLBACK;
-	} else {
-		// we have a valid snapshot to delta from
-		oldframe = &client->frames[ client->deltaMessage & PACKET_MASK ];
-		lastframe = client->netchan.outgoingSequence - client->deltaMessage;
-		encoding = SVSTAT_SNAP_DELTA;
-
-		// the snapshot's entities may still have rolled off the buffer, though
-		if ( SV_SnapshotEntitiesRolledOff( oldframe->first_entity, svs.nextSnapshotEntities, svs.numSnapshotEntities ) ) {
-			Com_DPrintf ("%s: Delta request from out of date entities.\n", client->name);
-			oldframe = NULL;
-			lastframe = 0;
-			encoding = SVSTAT_SNAP_FALLBACK;
-		} else if ( SV_DeltaBaseBeyondClientRing( client->frames, PACKET_MASK, client->deltaMessage, client->netchan.outgoingSequence ) ) {
-			// or off the client's, which would drop the delta
-			Com_DPrintf ("%s: Delta request from beyond the client's entities.\n", client->name);
-			oldframe = NULL;
-			lastframe = 0;
-			encoding = SVSTAT_SNAP_FALLBACK;
-		}
-	}
 
 	MSG_WriteByte (msg, svc_snapshot);
 
@@ -104,6 +67,58 @@ static int SV_WriteSnapshotToClient( client_t *client, msg_t *msg ) {
 			MSG_WriteByte (msg, svc_nop);
 		}
 	}
+}
+
+/*
+==================
+SV_WriteSnapshotToClient
+
+Returns how the snapshot was encoded (SVSTAT_SNAP_*), for serverstats
+==================
+*/
+static int SV_WriteSnapshotToClient( client_t *client, msg_t *msg ) {
+	clientSnapshot_t	*frame, *oldframe;
+	int					lastframe;
+	int					encoding;
+
+	// this is the snapshot we are creating
+	frame = &client->frames[ client->netchan.outgoingSequence & PACKET_MASK ];
+
+	// try to use a previous frame as the source for delta compressing the snapshot
+	if ( client->deltaMessage <= 0 || client->state != CS_ACTIVE ) {
+		// client is asking for a retransmit
+		oldframe = NULL;
+		lastframe = 0;
+		encoding = SVSTAT_SNAP_FULL;
+	} else if ( client->netchan.outgoingSequence - client->deltaMessage
+		>= (PACKET_BACKUP - 3) ) {
+		// client hasn't gotten a good message through in a long time
+		Com_DPrintf ("%s: Delta request from out of date packet.\n", client->name);
+		oldframe = NULL;
+		lastframe = 0;
+		encoding = SVSTAT_SNAP_FALLBACK;
+	} else {
+		// we have a valid snapshot to delta from
+		oldframe = &client->frames[ client->deltaMessage & PACKET_MASK ];
+		lastframe = client->netchan.outgoingSequence - client->deltaMessage;
+		encoding = SVSTAT_SNAP_DELTA;
+
+		// the snapshot's entities may still have rolled off the buffer, though
+		if ( SV_SnapshotEntitiesRolledOff( oldframe->first_entity, svs.nextSnapshotEntities, svs.numSnapshotEntities ) ) {
+			Com_DPrintf ("%s: Delta request from out of date entities.\n", client->name);
+			oldframe = NULL;
+			lastframe = 0;
+			encoding = SVSTAT_SNAP_FALLBACK;
+		} else if ( SV_DeltaBaseBeyondClientRing( client->frames, PACKET_MASK, client->deltaMessage, client->netchan.outgoingSequence ) ) {
+			// or off the client's, which would drop the delta
+			Com_DPrintf ("%s: Delta request from beyond the client's entities.\n", client->name);
+			oldframe = NULL;
+			lastframe = 0;
+			encoding = SVSTAT_SNAP_FALLBACK;
+		}
+	}
+
+	SV_WriteSnapshot( client, frame, oldframe, lastframe, msg );
 
 	return encoding;
 }

@@ -209,6 +209,18 @@ add_jk2mv_test(test_sv_stats
   ${CMAKE_SOURCE_DIR}/src/server/sv_stats.cpp
 )
 
+# Server: sv_benchBotSnapshots and the snapshot sending it hooks into (links
+# the real engine sources)
+add_jk2mv_test(test_sv_snapshot_bench
+  test_sv_snapshot_bench.cpp
+  ${CMAKE_SOURCE_DIR}/src/server/sv_snapshot.cpp
+  ${CMAKE_SOURCE_DIR}/src/server/sv_stats.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/msg.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/huffman.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/q_shared.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/q_math.cpp
+)
+
 # ==============================================================================
 # Server: server-side demos (links the real engine sources)
 # ==============================================================================

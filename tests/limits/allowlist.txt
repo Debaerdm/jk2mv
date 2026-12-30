@@ -59,6 +59,8 @@ capacity src/server/sv_demo.cpp for ( i = 0; i < MAX_CLIENTS; i++ ) {
 # SV_BoundMaxClients caps sv_maxclients at the engine's capacity: it runs before SV_SpawnServer chooses the version
 capacity src/server/sv_init_clients.h } else if ( sv_maxclients->integer > MAX_CLIENTS ) {
 capacity src/server/sv_init_clients.h Cvar_Set( "sv_maxclients", va("%i", MAX_CLIENTS) );
+capacity src/server/sv_snapshot_sender.h static svBenchBot_t svBenchBots[MAX_CLIENTS];
+capacity src/server/sv_snapshot_sender.h if ( clientNum >= 0 && clientNum < MAX_CLIENTS ) {
 capacity src/server/sv_world_trace.h int touchlist[MAX_GENTITIES];
 capacity src/server/sv_world_trace.h num = SV_AreaEntities( clip->boxmins, clip->boxmaxs, touchlist, MAX_GENTITIES);
 capacity src/server/sv_world_trace.h int touch[MAX_GENTITIES];
