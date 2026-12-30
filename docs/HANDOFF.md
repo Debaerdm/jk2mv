@@ -11,6 +11,7 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
   - `sv5-fragments` : les fragments des gros messages au débit du client (`sv_fastFragments`) ;
   - `fe-ghoul2-cpu` : les caches complets de FE-3, qui remplacent les deux caches du tour d'octobre ;
   - `vq3-px12` : captures et vidéo relues en arrière-plan, MJPEG encodé sur plusieurs threads (`r_captureAsync`), glow des miroirs et portails limité à leur surface. Fusionné avec « a capture without memory fails alone » : sans mémoire, l'encodage en arrière-plan rend la main à la lecture directe.
+- Puis, le même jour : les marques sur le monde et les traces dans les courbes, trouvées au profileur (+22 % dans une mêlée au sabre, au bit près), et la console Windows qui ne perd plus de touches. `r_vbo` (RB-5) est écrit et juste mais ne gagne rien : il reste sur la branche locale `rb5-world-vbo-master`, voir docs/ROADMAP.md.
 - Le tour du 2026-10-11 a repris trois branches locales par cherry-pick, dans cet ordre :
   - `claude/fe3-ghoul2-cache` : les deux premiers caches de FE-3 (liste des os utilisés par instance, shader de chaque surface pour le dernier skin et le dernier modèle) et `bench_ghoul2` sorti des dénormaux ; restent les caches (c), (d) et (e) de ROADMAP.md.
   - `claude/review-notes-server` : les notes basses de SV-11 (noms de démo refusés, fichier fini net après une erreur d'écriture, chemins longs, `svstoprecord all`, client non pur), SV-3 (snapshot complet quand la base du delta est sortie de l'anneau du client), SV-13, BM-7 et SV-2 (`bench_huffman`) ; restent celles listées plus bas, surtout le démarrage d'une démo dans la frame serveur.
@@ -26,7 +27,7 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
 ## Ce qui a été vérifié
 
 - **Tour du 2026-12-30, sous Windows** (MSVC 2022 x64, RTX 4080, assets retail) :
-  - ctest : 888 tests, tous verts, les tests Kyle compris (jamais passés auparavant avec les caches de FE-3 ; 827 sur 827 pour 634f04a) ; `smoke_render` et `smoke_client` verts dans de vraies fenêtres ;
+  - ctest : 892 tests, tous verts, les tests Kyle compris (jamais passés auparavant avec les caches de FE-3 ; 827 sur 827 pour 634f04a) ; `smoke_render` et `smoke_client` verts dans de vraies fenêtres ;
   - étape 1 de la piste 1.05 : serveur dédié avec 8 bots sur ffa_bespin à 40 Hz (p99 à 12 % du budget), `svrecord all`, changement de carte, client en `preset ultra` ;
   - `r_motionBlur` : deux vidéos d'une démo de sabre à timescale 0.05 identiques au bit près, images floutées regardées ; les lignes Render Scale, Light Priority et Motion Blur de la page Advanced vues et cliquées dans le vrai menu ;
   - `sv_fastFragments` : à rate 25000, gamestate reçu en 162 ms contre 1 156 ms avec 0, par un vrai client à travers `tests/net/netchan_timing.py` ;
