@@ -1,7 +1,7 @@
 VERSION 1
 ID 128
 REFERENCE MV
-COUNT 104
+COUNT 106
 INDEX 0
 {
    REFERENCE GAME_VERSION
@@ -937,4 +937,22 @@ INDEX 103
    TEXT_LANGUAGE3 "Über 32 Lichter: die für die Sicht wichtigsten behalten."
    TEXT_LANGUAGE6 "Past 32 dynamic lights, keep the ones that matter for the view."
    TEXT_LANGUAGE8 "Más de 32 luces: mantener las que importan para la vista."
+}
+INDEX 104
+{
+   REFERENCE MOTION_BLUR
+   TEXT_LANGUAGE1 "Motion Blur:"
+   TEXT_LANGUAGE2 "Flou de mouvement:"
+   TEXT_LANGUAGE3 "Bewegungsunschärfe:"
+   TEXT_LANGUAGE6 "Motion Blur:"
+   TEXT_LANGUAGE8 "Desenfoque de mov.:"
+}
+INDEX 105
+{
+   REFERENCE MOTION_BLUR_INFO
+   TEXT_LANGUAGE1 "Sabers and fast moves leave a short trail."
+   TEXT_LANGUAGE2 "Sabres et mouvements rapides laissent une courte traînée."
+   TEXT_LANGUAGE3 "Säbel und schnelle Bewegungen ziehen eine kurze Spur."
+   TEXT_LANGUAGE6 "Sabers and fast moves leave a short trail."
+   TEXT_LANGUAGE8 "Sables y movimientos rápidos dejan una estela breve."
 }

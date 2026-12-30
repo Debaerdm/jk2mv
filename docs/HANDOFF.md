@@ -47,7 +47,6 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
 - **Feuille de route :** la ligne « Reste » de chaque phase dans docs/ROADMAP.md. En bref :
   - BM-3 et BM-4 (baseline et images de référence sur ta machine), dont dépendent les critères chiffrés ;
   - le glow dans les vues miroir et portail (VQ-3), le readback PBO et libjpeg-turbo (PX-12), un test scripté des refus hors démo (critère 2 de la phase 2) ;
-  - VQ-11 ;
   - le reste de FE-3 (caches (c), (d) et (e)), FE-4, FE-5, RB-4/RB-3 et RB-5 ;
   - BM-8/9, SV-5, SV-14b et BM-13/14.
 - **Protocole 1.05 :** le propriétaire a tranché les 5 questions ouvertes (docs/PROTOCOL-1.05.md §7) : on relève toutes les limites, un serveur 1.05 refuse les clients 1.02-1.04, et le gameplay du mode 1.05 peut changer (liste à arrêter avant l'étape 3). L'étape 1 est faite sur `master` (§8) : le moteur lit les limites du protocole courant à l'exécution (`MV_MaxClients()`, `MV_MaxGEntities()` et `MV_ENTITYNUM_*` de `qcommon/mv_limits.h`), toujours 32 joueurs et 1024 entités pour tous les protocoles, sans changer le comportement.
@@ -72,8 +71,7 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
   - Menus :
     - après un réglage latched fait à la console, les copies des pages retail montrent la valeur courante (comme en retail) : laissé tel quel ;
     - le crochet de clic des relectures n'est pas dans l'arbre : pas ajouté, il mettrait dans le jeu livré une commande qui clique à la place du joueur ; à réserver à un build de test si on le veut ;
-    - « FX system out of effects » après un `vid_restart` au menu principal puis une partie locale mise en pause (sans doute ancien) : pas reproduit, il faut le cgame et les assets retail ;
-    - les lignes Render Scale et Light Priority de la page Advanced (`assets/ui/jk2mp/setup.menu_patch`, chaînes dans mv.sp) n'ont pas été vues dans le jeu : sans le setup.menu retail, seule leur lecture sans erreur dans un menu de test a été vérifiée.
+    - « FX system out of effects » après un `vid_restart` au menu principal puis une partie locale mise en pause (sans doute ancien) : pas reproduit, il faut le cgame et les assets retail .
   - Rendu :
     - le flou vidéo sans cible RGBA16 rendable abandonne au premier échec (un message, et l'enregistrement continue sans flou) ; pas de repli 8 bits, et ce chemin n'a pas pu tourner (llvmpipe et les GPU essayés rendent en 16 bits) ;
     - l'alpha-to-coverage d'un mod avec un alpha de sommet constant inférieur à 1 laisse passer une partie du fond : pas changé, aucun shader retail ne le fait et choisir les shaders qui gardent l'A2C demande un mod qui le fait ;

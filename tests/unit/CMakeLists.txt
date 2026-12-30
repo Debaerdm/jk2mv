@@ -188,6 +188,13 @@ add_jk2mv_test(test_r_renderscale
   ${CMAKE_SOURCE_DIR}/src/renderer/tr_renderscale.cpp
 )
 
+# Renderer: weight of each view in the motion blur of r_motionBlur (links the
+# real engine source)
+add_jk2mv_test(test_r_motionblur
+  test_r_motionblur.cpp
+  ${CMAKE_SOURCE_DIR}/src/renderer/tr_motionblur.cpp
+)
+
 # ==============================================================================
 # Server: snapshot entity ring (uses the real engine header)
 # ==============================================================================

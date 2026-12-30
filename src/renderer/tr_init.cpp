@@ -1681,6 +1681,7 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
 	re.FreeCaptureBuffers = R_ShutdownCaptureBuffers;
 	re.GetGPUTimes = RE_GetGPUTimes;
 	re.SetFrameBlend = RE_SetFrameBlend;
+	re.SetFrameClock = RE_SetFrameClock;
 	re.GetRenderScale = R_PostFXRenderScale;
 #endif //!DEDICATED
 	return &re;

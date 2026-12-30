@@ -837,6 +837,7 @@ extern	cvar_t	*cl_paused;
 extern	cvar_t	*sv_paused;
 
 extern	int		com_demoStepMsec;	// demo_step: game time to advance a paused demo by
+extern	float	com_demoMsecCarry;	// demo playback: game time past the whole milliseconds of Com_ModifyMsec, 0 to 1
 extern	int		com_benchmarkActive;	// benchmark command running: no 1000 fps cap in timedemo
 
 // com_speeds times, in microseconds

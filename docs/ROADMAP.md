@@ -87,7 +87,7 @@ Contenu des presets. La commande affiche chaque changement et ne fait qu'un seul
 | `enhanced` | `r_picmip 0`, `r_textureMode GL_LINEAR_MIPMAP_LINEAR`, aniso 16 (borné par le matériel), `r_ext_multisample 4`, `r_ext_alphaToCoverage 1`, `r_DynamicGlow 1` en taille auto (`r_DynamicGlowWidth 0`), `r_subdivisions 2`, `r_lodCurveError 1000`, `r_dlightMode 1`, `r_dlightPriority 1`, `cl_fovAspectFix 1` |
 | `ultra` | `enhanced` + MSAA 8, `cl_autolodscale 0` (coûteux en CPU tant que la phase 4 n'est pas faite, l'overlay le montrera), `r_fbo 1`, `r_hdr 1`, `r_bloom 1` |
 | `competitive` | glow coupé, `r_swapInterval 0`, `r_maxFrameLatency 1`, `r_dlightPriority 1` |
-| `movie` | `enhanced` + `cl_aviFrameRate 60`, `cl_aviMotionJpegQuality 95`, `cl_aviMotionBlur 4`, `r_fbo 1`, `r_hdr 1`, `r_bloom 1` |
+| `movie` | `enhanced` + `cl_aviFrameRate 60`, `cl_aviMotionJpegQuality 95`, `cl_aviMotionBlur 4`, `r_fbo 1`, `r_hdr 1`, `r_bloom 1`, `r_motionBlur 1` |
 | `classic` | chaque cvar de la liste à son défaut moteur (`presetDefaults` dans src/client/cl_presets.cpp) |
 
 Jamais touchés par un preset : `com_maxfps` (lié à la physique de saut), `snaps`, `rate`, `cl_timeNudge`, `r_flares` (code mort, tr_backend.cpp:712), `cg_shadows 2` (ramené à 1 hors mode developer, tr_backend.cpp:438).
@@ -157,7 +157,7 @@ Jamais touchés par un preset : `com_maxfps` (lié à la physique de saut), `sna
 | VQ-2b | étalonnage appliqué avant le HUD (la v1 teinte aussi le HUD, cl_scrn.cpp:503) | S | O |
 
 **Avancement.**
-- **Livré :** VQ-5, VQ-6, VQ-7, RB-9, FE-9 et VQ-2b. Hors tableau : PX-3 (`cl_fovAspectFix`, repris des idées écartées du §8). Reste VQ-11 (flou de mouvement temps réel).
+- **Livré :** VQ-5, VQ-6, VQ-7, VQ-11, RB-9, FE-9 et VQ-2b. Hors tableau : PX-3 (`cl_fovAspectFix`, repris des idées écartées du §8). 
 - **VQ-5 et VQ-6 :** `r_fbo`, `r_hdr`, `r_bloom`, `r_exposure` (src/renderer/tr_postfx.cpp), dans les presets `ultra` et `movie`. `r_fbo 1` supprime la copie plein écran de la passe gamma et toutes les copies du glow :
   - les objets lumineux se dessinent dans leur propre cible, qui partage la profondeur de la scène ;
   - le flou alterne entre deux petites cibles 16 bits ;
@@ -170,6 +170,7 @@ Jamais touchés par un preset : `com_maxfps` (lié à la physique de saut), `sna
 - **FE-9 :** `r_dlightPriority 1`, en opt-in (0 par défaut, 1 dans les presets `enhanced`, `ultra`, `competitive` et `movie`). Au-delà de 32 lumières, chaque scène garde les 32 qui comptent le plus, au lieu des 32 premières ajoutées. Une hystérésis (src/renderer/tr_dlightselect.cpp, test unitaire `test_tr_dlightselect`) empêche les sabres proches du seuil de clignoter. Quand la scène a une entité miroir ou portail (duel_hangar), même hors de vue, les lumières derrière le joueur restent candidates. `testscene ... dlights` crée ce cas et `smoke_render` le vérifie.
 - **VQ-2b :** avec `r_fbo 1`, l'étalonnage passe dans une table 3D appliquée à la fin de la vue 3D, avant le HUD. La passe gamma garde la table classique.
 - **PX-3 :** `cl_fovAspectFix 1`, la correction Hor+ du champ de vision en écran large, dans le preset `enhanced`. Un cgame qui a `cg_fovAspectAdjust` (MVSDK, dont les modules de base de jk2mv) élargit lui-même la vue et y place le viseur dynamique ; pour les autres, c'est le moteur qui élargit la scène, en gardant la déformation sous l'eau.
+- **VQ-11 :** `r_motionBlur 1` (avec `r_fbo 1`, 0 par défaut, 1 dans le preset `movie`, ligne Motion Blur de Setup > Video > Advanced) mélange la vue 3D aux précédentes dans une cible flottante, chaque image avec le poids 1 − exp(−dt / `r_motionBlurTime`) (12 ms par défaut), dt étant le temps de jeu depuis la précédente. La traînée s'efface donc au même rythme à 60, 125 et 250 fps, dans les vidéos et au ralenti (le client transmet au renderer la fraction de milliseconde que l'horloge du jeu laisse de côté). Une démo en pause suit le temps réel, ou celui de la vidéo pendant un enregistrement : deux vidéos de la même démo sont identiques au bit près. Un tramage évite que l'arrondi de la cible 16 bits laisse un fantôme quand le poids est petit. Le HUD reste net ; le mélange repart à zéro après une coupe (plus de 256 unités ou plus de 90° d'un coup). `cl_aviMotionBlur` le remplace dans ses vidéos. Coût GPU sur la RTX 4080 : environ 0,03 ms en 1080p et 0,14 ms en 4K ; avec MSAA 4x et sans autre effet de fin de vue s'ajoute une résolution MSAA, soit 0,1 à 0,2 ms en 1080p et 0,25 ms en 4K.
 - **Banc d'essai sans assets :** la commande `testscene` et la salle de test de ci_box. La scène prend la place du menu principal plein écran des menus retail ; Échap ou `testscene off` ramène le menu et arrête la vidéo en cours. Le test CI `smoke_render` vérifie :
   - `r_fbo 1` identique au pixel près, avec et sans glow ;
   - le halo du bloom et le halo resté rouge en HDR ;
@@ -179,7 +180,7 @@ Jamais touchés par un preset : `com_maxfps` (lié à la physique de saut), `sna
   - `r_renderScale` à 2, 1,5 et 0,5 ;
   - l'absence d'erreur GL avec tous les effets et le MSAA.
 - **Vérifié à l'intégration :** `smoke_render` passe aussi contre le build Windows (vraies fenêtres, OpenGL du GPU). En jeu, `preset ultra` avec `r_renderScale 1.5` rend en 960x720 avec MSAA 8x, HDR et bloom, et l'affiche en 640x480.
-- **Reste :** VQ-11 ; les critères 2, 3 et 5 à mesurer sur une vraie carte (avec `r_gpuTimers`) ; le critère 1 attend les références de la phase 1 ; le critère 4 n'est vérifié qu'à la main, pour `r_dlightMode` (extension masquée sous llvmpipe).
+- **Reste :** les critères 2, 3 et 5 à mesurer sur une vraie carte (avec `r_gpuTimers`) ; le critère 1 attend les références de la phase 1 ; le critère 4 n'est vérifié qu'à la main, pour `r_dlightMode` (extension masquée sous llvmpipe).
 
 **Critère de fin.**
 1. `r_fbo 0` reste identique bit à bit aux références de la phase 1. `r_fbo 1` sans effet est identique à la tolérance près, captures et AVI compris.

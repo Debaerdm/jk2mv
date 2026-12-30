@@ -2520,6 +2520,27 @@ extern CMiniHeap *G2VertSpaceServer;
 
 /*
 ==================
+CL_SetFrameClock
+
+Tells the renderer how long the frame lasts, for the trails of r_motionBlur:
+in game time through the fraction of a millisecond the game clock left out,
+and for a stopped game through the time it is shown, which is the video's
+while recording, so that a video never depends on how long it took to record
+==================
+*/
+static void CL_SetFrameClock( float gameFraction ) {
+	static int64_t	last;
+	const int64_t	now = Sys_Microseconds();
+	const float		frameMsec = CL_VideoRecording() ? 1000.0f / CL_VideoEngineFrameRate() : ( now - last ) / 1000.0f;
+
+	last = now;
+	if ( re.SetFrameClock ) {
+		re.SetFrameClock( gameFraction, frameMsec );
+	}
+}
+
+/*
+==================
 CL_Frame
 
 ==================
@@ -2549,6 +2570,9 @@ void CL_Frame ( int msec ) {
 		VM_Call( uivm, UI_SET_ACTIVE_MENU, UIMENU_MAIN );
 	}
 
+	// the part of a millisecond that msec leaves out, for the renderer
+	float gameFraction = com_demoplaying ? com_demoMsecCarry : 0.0f;
+
 	// if recording an avi, lock to a fixed fps
 	// demo slow motion can give 0 msec frames, which still get a video
 	// frame: they need their share of game time too; a paused demo (and its
@@ -2561,6 +2585,7 @@ void CL_Frame ( int msec ) {
 			// with motion blur, several engine frames per video frame; in
 			// slow motion a frame can get under a millisecond, then 0
 			msec = CL_VideoFrameMsec( ( 1000.0 / CL_VideoEngineFrameRate() ) * com_timescale->value, &overflow );
+			gameFraction = (float)overflow;
 		}
 	}
 
@@ -2620,6 +2645,7 @@ void CL_Frame ( int msec ) {
 	CL_SetCGameTime();
 
 	// update the screen
+	CL_SetFrameClock( gameFraction );
 	SCR_UpdateScreen();
 
 	// update audio

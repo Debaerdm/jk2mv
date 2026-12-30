@@ -18,6 +18,11 @@ driver and software OpenGL, and checks the screenshots:
     classic first come first served limit drops
   - video records the spinning scene at its fixed frame rate and stops with
     testscene off, which brings the menu back
+  - r_motionBlur: in videos of the spinning scene at 60 and 240 fps, and in
+    slow motion with less than a millisecond of game time per frame, each
+    frame is the running average of the sharp frames, weighted by the game
+    time between them, so the trail lasts as long in all of them; it also
+    blurs with HDR and bloom
   - r_renderScale 2, 1.5 and 0.5 render at that scale times the window's
     size (screenshots included), also when the scale changes through a
     renderer restart that keeps the window, and look the same once brought
@@ -55,7 +60,7 @@ RUNS = {
     'bloom': ['+set', 'r_fbo', '1', '+set', 'r_bloom', '1'],
     'hdr_bloom': ['+set', 'r_fbo', '1', '+set', 'r_hdr', '1', '+set', 'r_bloom', '1'],
     'all': ['+set', 'r_fbo', '1', '+set', 'r_hdr', '1', '+set', 'r_bloom', '1', '+set', 'r_DynamicGlow', '1',
-            '+set', 'r_ext_multisample', '4'],
+            '+set', 'r_ext_multisample', '4', '+set', 'r_motionBlur', '1'],
     'scale2': ['+set', 'r_fbo', '1', '+set', 'r_bloom', '1', '+set', 'r_renderScale', '2'],
     'scale05': ['+set', 'r_fbo', '1', '+set', 'r_bloom', '1', '+set', 'r_renderScale', '0.5'],
     # started at 2, then 1.5 from the renderer restart of testscene, which
@@ -92,6 +97,19 @@ DLIGHT_RUNS = {
 VIDEO_ARGS = ['+set', 'cl_aviMotionJpeg', '0', '+set', 'cl_aviFrameRate', '30']
 VIDEO_SCENE = ['+testscene', 'ci_box', '-256', '0', '96', '-20', '0', 'spin', '+video', 'ci_spin']
 VIDEO_AFTER = ['+testscene', 'off', '+wait', '40']
+# r_motionBlur: the spinning scene recorded sharp and blurred
+# (videos/<run name>.avi), over the band of the wall where the lamp and the
+# yellow strip leave their trails: (frames per second, timescale, settings)
+MOTION_TIME = 12.0
+MOTION_VIDEOS = {
+    'motion60': (60, 1.0, []),
+    'motion240': (240, 1.0, []),
+    'motionslow': (60, 0.05, []),
+    # not compared with the sharp frames: the tone mapping follows the blend
+    'motionhdr': (60, 1.0, ['+set', 'r_hdr', '1', '+set', 'r_bloom', '1']),
+}
+MOTION_RUNS = {'%s_%d' % (video, blur): (video, blur) for video in MOTION_VIDEOS for blur in (0, 1)}
+MOTION_ROWS = (130, 260)
 
 # 640x480 screen areas, top-down
 WALL_NEAR_LAMP = (350, 175, 375, 200)
@@ -174,6 +192,63 @@ def read_avi(path):
             frames.append(Shot.frame(width, height, data[pos + 8:pos + 8 + size]))
         pos += 8 + size + (size & 1)
     return frames
+
+
+def motion_run(name, video, blur):
+    """A run recording the spinning scene for about 35 frames, with or without
+    r_motionBlur."""
+    fps, timescale, settings = MOTION_VIDEOS[video]
+    args = ['+set', 'cl_aviMotionJpeg', '0', '+set', 'cl_aviFrameRate', str(fps), '+set', 'r_fbo', '1',
+            '+set', 'r_motionBlur', str(blur), '+set', 'r_motionBlurTime', '%g' % MOTION_TIME,
+            '+set', 'timescale', '%g' % timescale] + settings
+    scene = ['+testscene', 'ci_box', '-256', '0', '96', '-20', '0', 'spin', '+video', name]
+    return name, args, scene, ['+wait', '40'] + VIDEO_AFTER
+
+
+def motion_shares(fps, timescale, frames):
+    """Share of each of the first frames of a video in the motion blur of the
+    last one: the first frame starts the blend, each next one goes in with
+    1 - exp(-dt / r_motionBlurTime), dt the game time since the previous one,
+    fractions of a millisecond included."""
+    shares, dt = [], 1000.0 / fps * timescale
+    for n in range(frames):
+        w = 1.0 - math.exp(-dt / MOTION_TIME) if n else 1.0
+        shares = [s * (1.0 - w) for s in shares] + [w]
+    return shares
+
+
+def motion_compare(sharp, blurred, shares):
+    """Over the band of the wall in the last frame: the largest and mean
+    difference between the blurred frame and the sharp frames averaged with
+    the shares, and the mean difference between the blurred and sharp frames
+    (how much it blurred). The blend works before the gamma pass, where the
+    lamp is brighter than white: pixels that a frame of the average shows at
+    full brightness are left out of the first two."""
+    last = len(shares) - 1
+    used = [(n, s) for n, s in enumerate(shares) if s > 1e-4]
+    width, height = sharp[last].width, sharp[last].height
+    largest = total = count = blur = samples = 0
+    for y in range(MOTION_ROWS[0], MOTION_ROWS[1], 2):
+        row = (height - 1 - y) * width * 3      # bottom-up rows
+        expected = [0.0] * (width * 3)
+        bright = [False] * width
+        for n, share in used:
+            pixels = sharp[n].pixels[row:row + width * 3]
+            for i in range(width * 3):
+                expected[i] += share * pixels[i]
+                if pixels[i] >= 250:
+                    bright[i // 3] = True
+        got = blurred[last].pixels[row:row + width * 3]
+        now = sharp[last].pixels[row:row + width * 3]
+        for i in range(width * 3):
+            blur += abs(got[i] - now[i])
+            samples += 1
+            if not bright[i // 3]:
+                d = abs(got[i] - expected[i])
+                largest = max(largest, d)
+                total += d
+                count += 1
+    return largest, total / max(count, 1), blur / samples
 
 
 def compare(a, b):
@@ -327,6 +402,7 @@ def main():
     runs += [(name, args, SCENE, CONSOLE) for name, args in GRADE_RUNS.items()]
     runs.append(('video', VIDEO_ARGS, VIDEO_SCENE, VIDEO_AFTER))
     runs += [(name, text_args(scale), SCENE, text_after(name)) for name, scale in TEXT_RUNS.items()]
+    runs += [motion_run(name, video, blur) for name, (video, blur) in MOTION_RUNS.items()]
     for name, args, scene, after in runs:
         shot, errs, log = run(client, work, name, args, scene, after)
         if name in SCALE_RUNS or name in TEXT_RUNS:
@@ -347,8 +423,9 @@ def main():
             errors.append(message)
 
     # a frame that reopens the full screen main menu hides the scene, as the
-    # retail menus did (the video run ends on the menu)
-    covered = sorted(name for name, shot in shots.items() if name != 'video' and shot.shows_menu())
+    # retail menus did (the video runs end on the menu)
+    covered = sorted(name for name, shot in shots.items()
+                     if name != 'video' and name not in MOTION_RUNS and shot.shows_menu())
     check(not covered, 'the main menu hides the test scene: %s' % ', '.join(covered))
 
     if len(shots) == len(runs):
@@ -430,6 +507,24 @@ def main():
             check(False, 'video: no lamp in frames %s' % [n for n, yaw in enumerate(yaws) if yaw is None])
         check(shots['video'].shows_menu(), 'testscene off did not bring the main menu back')
 
+        # r_motionBlur: a blurred frame is the sharp frames of the same video
+        # mixed in by game time, at 60 as at 240 fps and in slow motion (8-bit
+        # frames and a 16-bit float blend: off by a little)
+        for video, (fps, timescale, settings) in MOTION_VIDEOS.items():
+            paths = [os.path.join(work, 'base', 'videos', '%s_%d.avi' % (video, blur)) for blur in (0, 1)]
+            sharp, blurred = (read_avi(path) if os.path.isfile(path) else [] for path in paths)
+            frames = min(len(sharp), len(blurred))
+            check(frames >= 20, 'r_motionBlur, %s: %d frames recorded' % (video, frames))
+            if frames < 20:
+                continue
+            largest, mean, blur = motion_compare(sharp, blurred, motion_shares(fps, timescale, frames))
+            print('r_motionBlur, %s: frame %d blurred by %.2f on average, within %.2f (mean %.2f) of the '
+                  'sharp frames mixed by game time' % (video, frames - 1, blur, largest, mean))
+            check(blur >= 1.0, 'r_motionBlur, %s: the spinning scene is not blurred (%.2f)' % (video, blur))
+            if not settings:
+                check(largest <= 4.0 and mean <= 0.5, 'r_motionBlur, %s: up to %.2f (mean %.2f) from the sharp '
+                      'frames mixed by game time' % (video, largest, mean))
+
         # r_renderScale: drawn at the scale times the window's size, shown at
         # the window's size, where it looks like scale 1. Each renderer start
         # scales the window's size, the restart of testscene too, which keeps
@@ -490,8 +585,8 @@ def main():
         print('\n'.join(last_log.splitlines()[-60:]))
         print('render smoke test FAILED:\n  ' + '\n  '.join(errors))
         sys.exit(1)
-    print('render smoke test passed: offscreen path identical, bloom, HDR, per-pixel lights, view grading and '
-          'test scene video and render scale work, text and graph sizes kept, no GL error')
+    print('render smoke test passed: offscreen path identical, bloom, HDR, per-pixel lights, view grading, test scene '
+          'video, motion blur and render scale work, text and graph sizes kept, no GL error')
 
 
 if __name__ == '__main__':

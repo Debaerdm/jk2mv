@@ -138,6 +138,12 @@ typedef struct {
 	// renderer can't blend (needs r_fbo); subframes 0 only asks.
 	qboolean (*SetFrameBlend)( int subframe, int subframes );
 
+	// the clock of r_motionBlur for the next frame: the part of a game
+	// millisecond that the refdef times, whole milliseconds, leave out (slow
+	// motion), and the milliseconds the frame lasts for the player or in the
+	// video being recorded, which set the pace while the game time stands still
+	void	(*SetFrameClock)( float gameFraction, float frameMsec );
+
 	// r_renderScale as applied: pixels of the frame (glconfig vidWidth and
 	// vidHeight) per pixel of the window's drawable, 1 when off
 	float	(*GetRenderScale)( void );

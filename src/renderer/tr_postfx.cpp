@@ -8,6 +8,11 @@
 //              rolls highlights off smoothly instead of clipping them.
 //   r_bloom 1: threshold bloom of the 3D view (not the HUD) through a chain of
 //              downsampled buffers.
+//   r_motionBlur 1: the 3D view is blended into a running average of the
+//              previous ones, kept in a float target, with a weight from the
+//              game time since the last view (tr_motionblur.cpp), so the
+//              trails last as long at any frame rate. Bloom and HDR work on
+//              the blended view; the HUD drawn over it stays sharp.
 // The color grade (r_colorGrade and co.) also moves to the end of the 3D view,
 // so it no longer tints the HUD. The dynamic glow draws its objects into a
 // target of its own sharing the scene's depth and blurs between two small
@@ -22,6 +27,7 @@
 // passes already need, embedded in the code so they also work on pure servers.
 
 #include "tr_local.h"
+#include "tr_motionblur.h"
 #include "tr_renderscale.h"
 
 cvar_t	*r_fbo;
@@ -31,6 +37,8 @@ cvar_t	*r_bloomIntensity;
 cvar_t	*r_bloomThreshold;
 cvar_t	*r_exposure;
 cvar_t	*r_renderScale;
+cvar_t	*r_motionBlur;
+cvar_t	*r_motionBlurTime;
 
 static PFNGLGENFRAMEBUFFERSPROC						qglGenFramebuffers;
 static PFNGLDELETEFRAMEBUFFERSPROC					qglDeleteFramebuffers;
@@ -74,6 +82,11 @@ static struct {
 	renderTarget_t	blend;			// video motion blur: the average of the frames so far
 	GLuint			blendCopy;		// the finished frame, copied from the back buffer
 	qboolean		blendFailed;	// no 16 bit target to blend in, until the next restart
+	renderTarget_t	motion;			// r_motionBlur: the blend of the views so far, made on first use
+	qboolean		motionFresh;	// motion holds no view yet
+	int				motionTime;		// game time of the last view, and how many were blended at
+	int				motionRepeat;	// that time: together they pick the view's dither pattern
+	qboolean		motionFailed;	// motion couldn't be made: no retry until the targets are made again
 
 	// r_renderScale
 	qboolean		scaled;			// frames are drawn at the render size, then scaled to the window
@@ -88,6 +101,7 @@ static struct {
 	GLuint			copyProgram;
 	GLuint			toneMapProgram;	// HDR: exposure, bloom and highlight roll-off
 	GLuint			gradeProgram;	// copy through the color grade LUT
+	GLuint			motionProgram;	// the view, with its weight in the motion blur as alpha
 
 	// dynamic glow, created on first use
 	struct {
@@ -100,6 +114,14 @@ static struct {
 		int			width, height;	// glow size they were made for
 	} glow;
 } pfx;
+
+// r_motionBlur in the front end (R_PostFXMotionBlend): the views blended so far
+static struct {
+	motionBlurHistory_t	history;
+	int					frame;		// tr.frameCount of the last view blended
+	float				fraction;	// RE_SetFrameClock: of the game's milliseconds
+	double				clock;		// and the time frames are shown at
+} motionFront;
 
 static const char *pfxTapFP =
 	"!!ARBfp1.0\n"
@@ -139,6 +161,31 @@ static const char *pfxTapFP =
 static const char *pfxCopyFP =
 	"!!ARBfp1.0\n"
 	"TEX result.color, fragment.texcoord[0], texture[0], RECT;\n"
+	"END\n";
+
+// r_motionBlur: blended over the previous views with GL_SRC_ALPHA,
+// GL_ONE_MINUS_SRC_ALPHA, the view takes the weight it was given. The target
+// has 11 bits of precision: with a small weight (slow motion, 1000 fps) the
+// change rounds to nothing before the blend reaches the view, which would
+// leave a ghost of the old one. So the view is dithered by the rounding step
+// (interleaved gradient noise, another pattern for each view), and the blend
+// gets there on average, within a fraction of a display level.
+static const char *pfxMotionFP =
+	"!!ARBfp1.0\n"
+	"PARAM view = program.env[0];\n"	// (weight, dither relative to the color, pattern offset, 0)
+	"PARAM noise = { 0.06711056, 0.00583715, 52.9829189, 0.5 };\n"
+	"TEMP color, n;\n"
+	"TEX color, fragment.texcoord[0], texture[0], RECT;\n"
+	"ADD n, fragment.position, view.z;\n"
+	"MUL n.x, n.x, noise.x;\n"
+	"MAD n.x, n.y, noise.y, n.x;\n"
+	"FRC n.x, n.x;\n"
+	"MUL n.x, n.x, noise.z;\n"
+	"FRC n.x, n.x;\n"
+	"SUB n.x, n.x, noise.w;\n"
+	"MUL n.x, n.x, view.y;\n"
+	"MAD result.color.xyz, color, n.x, color;\n"
+	"MOV result.color.w, view.x;\n"
 	"END\n";
 
 // 64^3 LUT, sampled at texel centers so it is exact on its entries
@@ -265,12 +312,24 @@ static void R_DestroyBlendTargets( void ) {
 	pfx.blendCopy = 0;
 }
 
+static void R_DestroyMotionTarget( void ) {
+	if ( pfx.motion.fbo ) {
+		qglDeleteFramebuffers( 1, &pfx.motion.fbo );
+	}
+	if ( pfx.motion.texture ) {
+		qglDeleteTextures( 1, &pfx.motion.texture );
+	}
+	Com_Memset( &pfx.motion, 0, sizeof( pfx.motion ) );
+}
+
 static void R_DestroyTargets( void ) {
 	if ( !qglDeleteFramebuffers ) {
 		return;
 	}
 	R_DestroyGlowTargets();
 	R_DestroyBlendTargets();
+	R_DestroyMotionTarget();
+	pfx.motionFailed = qfalse;
 	if ( pfx.scene.fbo ) {
 		qglDeleteFramebuffers( 1, &pfx.scene.fbo );
 		qglDeleteTextures( 1, &pfx.scene.texture );
@@ -467,8 +526,14 @@ void R_InitPostFX( void ) {
 	r_bloomThreshold = ri.Cvar_Get( "r_bloomThreshold", "0.75", CVAR_ARCHIVE | CVAR_GLOBAL );
 	r_exposure = ri.Cvar_Get( "r_exposure", "1", CVAR_ARCHIVE | CVAR_GLOBAL );
 	r_renderScale = ri.Cvar_Get( "r_renderScale", "1", CVAR_ARCHIVE | CVAR_GLOBAL | CVAR_LATCH );
+	// not latched: the blend target is made on first use, and freed when off
+	r_motionBlur = ri.Cvar_Get( "r_motionBlur", "0", CVAR_ARCHIVE | CVAR_GLOBAL );
+	r_motionBlurTime = ri.Cvar_Get( "r_motionBlurTime", "12", CVAR_ARCHIVE | CVAR_GLOBAL );
+	r_motionBlur->modified = qtrue;		// says again if it can't work with this renderer
 
 	Com_Memset( &pfx, 0, sizeof( pfx ) );
+	R_MotionBlurReset( &motionFront.history );
+	motionFront.frame = -1;
 	// InitOpenGL left the window's drawable size in glConfig
 	R_ApplyRenderScale();
 	const float renderScale = R_RenderScaleValue( r_renderScale->value );
@@ -533,6 +598,7 @@ void R_InitPostFX( void ) {
 	pfx.copyProgram = R_PostFXProgram( pfxCopyFP );
 	pfx.toneMapProgram = R_PostFXProgram( pfxToneMapFP );
 	pfx.gradeProgram = R_PostFXProgram( pfxGradeFP );
+	pfx.motionProgram = R_PostFXProgram( pfxMotionFP );
 	if ( !pfx.tapProgram || !pfx.copyProgram || !pfx.toneMapProgram || !pfx.gradeProgram ) {
 		pfx.bloom = qfalse;
 		pfx.hdr = qfalse;
@@ -596,7 +662,7 @@ void R_ShutdownPostFX( void ) {
 	}
 	qglBindFramebuffer( GL_FRAMEBUFFER, 0 );
 	R_DestroyTargets();
-	const GLuint programs[] = { pfx.tapProgram, pfx.copyProgram, pfx.toneMapProgram, pfx.gradeProgram };
+	const GLuint programs[] = { pfx.tapProgram, pfx.copyProgram, pfx.toneMapProgram, pfx.gradeProgram, pfx.motionProgram };
 	for ( size_t i = 0; i < ARRAY_LEN( programs ); i++ ) {
 		if ( programs[i] ) {
 			qglDeleteProgramsARB( 1, &programs[i] );
@@ -654,6 +720,9 @@ r_renderScale every frame goes through it, r_drawBuffer GL_FRONT included.
 ==================
 */
 qboolean R_PostFXBindScene( GLenum buffer ) {
+	if ( pfx.motion.fbo && !r_motionBlur->integer ) {
+		R_DestroyMotionTarget();	// r_motionBlur turned off: nothing kept for it
+	}
 	if ( !pfx.active || ( buffer != GL_BACK && !pfx.scaled ) ) {
 		pfx.drawing = qfalse;
 		return qfalse;
@@ -891,9 +960,10 @@ static void R_EndPasses( void ) {
 ==================
 R_BloomChain
 
-Blurs the parts of the view brighter than the threshold into blur[0]:
-threshold and halve, halve down the chain, then add each level to the one
-above on the way back up. Returns the size used in blur[0].
+Blurs the parts of the view (in source, the scene's texture or the motion
+blur's blend) brighter than the threshold into blur[0]: threshold and halve,
+halve down the chain, then add each level to the one above on the way back
+up. Returns the size used in blur[0].
 
 The chain starts from half the view's size in window pixels, so with
 r_renderScale the bloom keeps its size on the screen. Above scale 1 the view
@@ -902,11 +972,10 @@ tone mapping), and the chain is the one of scale 1; below, the first level
 covers each texel's footprint in the smaller view.
 ==================
 */
-static void R_BloomChain( int x, int y, int w, int h, float threshold, int *bloomW, int *bloomH ) {
+static void R_BloomChain( GLuint source, int x, int y, int w, int h, float threshold, int *bloomW, int *bloomH ) {
 	const int	shownW = R_RenderScaleShownSide( w, pfx.width, pfx.shownWidth );
 	const int	shownH = R_RenderScaleShownSide( h, pfx.height, pfx.shownHeight );
 	int			levelW[BLOOM_LEVELS], levelH[BLOOM_LEVELS];
-	GLuint		source = pfx.scene.texture;
 	float		offset = 1.0f;	// one source texel apart, so the bilinear taps cover 4x4 texels
 
 	qglBindProgramARB( GL_FRAGMENT_PROGRAM_ARB, pfx.tapProgram );
@@ -966,34 +1035,178 @@ static float R_PostFXWhite( void ) {
 
 /*
 ==================
+RE_SetFrameClock
+
+r_motionBlur: what refdef times don't tell about the next frame, see
+refexport_t
+==================
+*/
+void RE_SetFrameClock( float gameFraction, float frameMsec ) {
+	motionFront.fraction = gameFraction;
+	motionFront.clock += frameMsec;
+}
+
+/*
+==================
+R_PostFXMotionBlend
+
+r_motionBlur, from RE_RenderScene: the weight of the view about to be drawn
+in the blend of the previous ones (R_MotionBlurWeight, from the game time
+since the last one), or -1 to draw it as it is. Only the first world view
+of a frame is blended, the cgame's main view: another one (a mod's picture
+in picture) is drawn sharp rather than mixed with what lies under it.
+
+While cl_aviMotionBlur blends engine frames into each video frame, the
+video's own blur replaces this one: its frames already average the whole
+interval between two video frames, like a real shutter, and the trail of
+this blend on top would make the video blurrier than either setting asks.
+Videos without it get this blur as it is seen, the same trail at any frame
+rate since the weight follows the game time, which videos step evenly.
+==================
+*/
+float R_PostFXMotionBlend( const trRefdef_t *refdef ) {
+	if ( r_motionBlur->modified ) {
+		r_motionBlur->modified = qfalse;
+		if ( r_motionBlur->integer && !pfx.active ) {
+			ri.Printf( PRINT_WARNING, r_fbo->integer ? "r_motionBlur: offscreen rendering (r_fbo) didn't start\n"
+				: "r_motionBlur: needs r_fbo 1\n" );
+		}
+	}
+	// off, a frame that cl_aviMotionBlur blends, or one that isn't drawn
+	// (minimized window): the next blend starts over
+	if ( !r_motionBlur->integer || !pfx.active || tr.blendSubframes > 1 || tr.skipBackend ) {
+		R_MotionBlurReset( &motionFront.history );
+		return -1.0f;
+	}
+	if ( ( refdef->rdflags & RDF_NOWORLDMODEL ) || motionFront.frame == tr.frameCount ) {
+		return -1.0f;
+	}
+	motionFront.frame = tr.frameCount;
+
+	motionBlurView_t view;
+	view.time = refdef->time;
+	view.fraction = motionFront.fraction;
+	view.clock = motionFront.clock;
+	VectorCopy( refdef->vieworg, view.origin );
+	VectorCopy( refdef->viewaxis[0], view.forward );
+	view.x = refdef->x;
+	view.y = refdef->y;
+	view.width = refdef->width;
+	view.height = refdef->height;
+	return R_MotionBlurWeight( &motionFront.history, &view, r_motionBlurTime->value );
+}
+
+/*
+==================
+R_MotionBlurPass
+
+r_motionBlur, at the end of the main 3D view: the view, resolved in the scene
+texture, goes into the blend of the previous ones with its weight. The blend
+has a target of its own, 16-bit float (16-bit integer without float
+textures): in 8 bits a small weight would round to no change, and old images
+would never fade out. Returns the texture holding the blended view, which the
+next passes read instead of the scene's, or the scene's without a blend.
+==================
+*/
+static GLuint R_MotionBlurPass( int x, int y, int w, int h, float weight ) {
+	if ( pfx.motion.fbo && ( pfx.motion.width != pfx.width || pfx.motion.height != pfx.height ) ) {
+		R_DestroyMotionTarget();
+	}
+	if ( !pfx.motion.fbo ) {
+		if ( pfx.motionFailed || !pfx.motionProgram ) {
+			return pfx.scene.texture;
+		}
+		if ( !( pfx.floatTextures && R_CreateTarget( &pfx.motion, pfx.width, pfx.height, GL_RGBA16F, 0 ) ) ) {
+			R_DestroyMotionTarget();
+			R_ClearGLErrors();
+			if ( !R_CreateTarget( &pfx.motion, pfx.width, pfx.height, GL_RGBA16, 0 ) ) {
+				// once: the GL errors of a failed attempt each frame would
+				// end the game under r_ignoreGLErrors 0
+				ri.Printf( PRINT_WARNING, "r_motionBlur: couldn't create the blend target\n" );
+				R_DestroyMotionTarget();
+				R_ClearGLErrors();
+				pfx.motionFailed = qtrue;
+				return pfx.scene.texture;
+			}
+		}
+		pfx.motionFresh = qtrue;
+	}
+	if ( pfx.motionFresh ) {
+		weight = 1.0f;
+		pfx.motionFresh = qfalse;
+	}
+
+	R_SetTarget( pfx.motion.fbo, x, y, w, h );
+	qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, pfx.scene.texture );
+	pfx.motionRepeat = backEnd.refdef.time == pfx.motionTime ? pfx.motionRepeat + 1 : 0;
+	pfx.motionTime = backEnd.refdef.time;
+	if ( weight < 1.0f ) {
+		// the rounding step of a half float is 1/2048 to 1/1024 of its value,
+		// and the blend scales the dither by the weight. Patterns follow the
+		// game time, so they are the same each time a video is recorded.
+		const float	dither = MIN( 4.0f, 1.0f / ( 1024.0f * MAX( weight, 1e-6f ) ) );
+		const int	pattern = ( pfx.motionTime + 13 * pfx.motionRepeat ) & 63;
+
+		qglBindProgramARB( GL_FRAGMENT_PROGRAM_ARB, pfx.motionProgram );
+		qglProgramEnvParameter4fARB( GL_FRAGMENT_PROGRAM_ARB, 0, weight, dither, 5.588238f * pattern, 0.0f );
+		qglEnable( GL_BLEND );
+		qglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
+		R_DrawQuad( x, y, x + w, y + h );
+		qglDisable( GL_BLEND );
+	} else {
+		qglBindProgramARB( GL_FRAGMENT_PROGRAM_ARB, pfx.copyProgram );
+		R_DrawQuad( x, y, x + w, y + h );
+	}
+	return pfx.motion.texture;
+}
+
+/*
+==================
 R_PostFXEndView
 
 End of the main 3D view (RB_DrawSurfs), before the HUD is drawn over it:
-bloom, the HDR tone mapping and the color grade. Except for a plain bloom,
-the view is composited into the post target (it can't be read and written
-in place) and copied back through the grade.
+motion blur, bloom, the HDR tone mapping and the color grade. Except for a
+plain bloom, the view is composited into the post target (it can't be read
+and written in place) and copied back through the grade. motionBlend is the
+view's weight in the motion blur (R_PostFXMotionBlend), -1 without it.
 ==================
 */
-void R_PostFXEndView( int x, int y, int w, int h ) {
+void R_PostFXEndView( int x, int y, int w, int h, float motionBlend ) {
 	// r_bloom 2 blooms the whole frame at present time instead (debugging)
 	const qboolean bloom = (qboolean)( pfx.bloom && r_bloom->integer != 2 );
 	const qboolean grade = (qboolean)( tr.gradeInView && tr.gradeLUTImage );
+	const qboolean motion = (qboolean)( motionBlend >= 0.0f );
 	const float white = R_PostFXWhite();
 	const GLuint target = pfx.samples ? pfx.msaaFbo : pfx.scene.fbo;
 	int bloomW = 0, bloomH = 0;
 
-	if ( !pfx.drawing || ( !bloom && !pfx.hdr && !grade ) || w <= 0 || h <= 0 ) {
+	if ( !pfx.drawing || ( !bloom && !pfx.hdr && !grade && !motion ) || w <= 0 || h <= 0 ) {
 		return;
 	}
 
 	R_ResolveScene( x, y, w, h );
 	R_BeginPasses();
+	// the passes below read the blended view, so its trails bloom and roll
+	// off like the rest. It goes back into the scene without its alpha: the
+	// scene keeps its own, for blends of the HUD with the destination alpha
+	const GLuint source = motion ? R_MotionBlurPass( x, y, w, h, motionBlend ) : pfx.scene.texture;
+	const qboolean blended = (qboolean)( source != pfx.scene.texture );
 	if ( bloom ) {
-		R_BloomChain( x, y, w, h, Com_Clamp( 0.0f, 1.0f, r_bloomThreshold->value ) * white, &bloomW, &bloomH );
+		R_BloomChain( source, x, y, w, h, Com_Clamp( 0.0f, 1.0f, r_bloomThreshold->value ) * white, &bloomW, &bloomH );
 	}
 
 	if ( !pfx.hdr && !grade ) {
-		R_AddBloom( x, y, w, h, bloomW, bloomH );
+		if ( blended ) {
+			R_SetTarget( target, x, y, w, h );
+			qglBindProgramARB( GL_FRAGMENT_PROGRAM_ARB, pfx.copyProgram );
+			qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, source );
+			qglColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE );
+			R_DrawQuad( x, y, x + w, y + h );
+			qglColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+		}
+		if ( bloom ) {
+			R_AddBloom( x, y, w, h, bloomW, bloomH );
+		}
 		R_EndPasses();
 		return;
 	}
@@ -1017,9 +1230,9 @@ void R_PostFXEndView( int x, int y, int w, int h ) {
 	qglProgramEnvParameter4fARB( GL_FRAGMENT_PROGRAM_ARB, 3, 0.5f, 0.5f, MAX( 0.5f, bloomW - 0.5f ), MAX( 0.5f, bloomH - 0.5f ) );
 	GL_SelectTexture( 1 );
 	qglEnable( GL_TEXTURE_RECTANGLE_ARB );
-	qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, bloom ? pfx.blur[0].texture : pfx.scene.texture );
+	qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, bloom ? pfx.blur[0].texture : source );
 	GL_SelectTexture( 0 );
-	qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, pfx.scene.texture );
+	qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, source );
 	R_DrawQuad( x, y, x + w, y + h );
 	GL_SelectTexture( 1 );
 	qglDisable( GL_TEXTURE_RECTANGLE_ARB );
@@ -1030,6 +1243,9 @@ void R_PostFXEndView( int x, int y, int w, int h ) {
 	qglBindTexture( GL_TEXTURE_3D, grade ? tr.gradeLUTImage : 0 );
 	GL_SelectTexture( 0 );
 	qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, pfx.post.texture );
+	if ( blended ) {
+		qglColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE );
+	}
 	if ( split ) {
 		R_SetTarget( target, x, y, split, h );
 		qglBindProgramARB( GL_FRAGMENT_PROGRAM_ARB, pfx.copyProgram );
@@ -1038,6 +1254,9 @@ void R_PostFXEndView( int x, int y, int w, int h ) {
 	R_SetTarget( target, x + split, y, w - split, h );
 	qglBindProgramARB( GL_FRAGMENT_PROGRAM_ARB, grade ? pfx.gradeProgram : pfx.copyProgram );
 	R_DrawQuad( x + split, y, x + w, y + h );
+	if ( blended ) {
+		qglColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+	}
 	if ( split ) {
 		// the divider, across this view only: the HUD and menus aren't graded
 		R_SetTarget( target, x + split - 1, y, 2, h );
@@ -1077,7 +1296,7 @@ GLuint R_PostFXPresent( void ) {
 		int bloomW, bloomH;
 
 		R_BeginPasses();
-		R_BloomChain( 0, 0, pfx.width, pfx.height, 0.0f, &bloomW, &bloomH );
+		R_BloomChain( pfx.scene.texture, 0, 0, pfx.width, pfx.height, 0.0f, &bloomW, &bloomH );
 		R_AddBloom( 0, 0, pfx.width, pfx.height, bloomW, bloomH );
 		R_EndPasses();
 		R_ResolveScene( 0, 0, pfx.width, pfx.height );

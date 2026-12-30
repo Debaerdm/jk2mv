@@ -538,6 +538,32 @@ Client-Side
 
 ..
 
+:Name: r_motionBlur
+:Values: "0", "1"
+:Default: "0"
+:Description:
+   With ``r_fbo``, motion blur: each frame's 3D view is blended with the
+   previous ones, so sabers, moving things and camera turns leave a trail
+   that fades out over ``r_motionBlurTime``. The trail lasts as long at any
+   frame rate and in slow motion: at 60 fps it shows as a few separate
+   images, at 250 fps as a smooth smear. The HUD, menus and console stay
+   sharp; bloom and ``r_hdr`` apply to the blurred view, and screenshots and
+   videos show it, except videos with ``cl_aviMotionBlur``, which blend
+   frames of their own instead. Takes effect at once, and costs nothing when
+   off. The movie preset sets 1.
+
+..
+
+:Name: r_motionBlurTime
+:Values: Float (1 - 100)
+:Default: "12"
+:Description:
+   Length of the ``r_motionBlur`` trails, in milliseconds of game time: an
+   image keeps about a third of its share of the view after this time, and
+   less than 5% after three times it.
+
+..
+
 :Name: r_renderScale
 :Values: Float (0.5 - 2.0)
 :Default: "1"
@@ -1125,7 +1151,9 @@ Other Changes
   window shows the frames as they come). Needs ``r_fbo 1``; recording takes
   N times longer. At most 1000 game frames per second: 16 frames at 60 fps,
   none above 500 fps. ``cl_aviFrameRate`` and ``cl_aviMotionBlur`` are read
-  when a recording starts.
+  when a recording starts. It replaces ``r_motionBlur`` in the video: the
+  blend already covers the whole time between two video frames, and the
+  trail of ``r_motionBlur`` on top would blur it twice.
 * ``svrecord <client number | all> [name]`` (server console and rcon)
   records a server-side demo of a client in the game, bots included, or of
   every client in the game with ``all``: the demo that client would record

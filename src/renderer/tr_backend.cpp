@@ -1167,11 +1167,12 @@ const void	*RB_DrawSurfs( const void *data ) {
 		R_GPUTimerEnd( GPU_GLOW );
 	}
 
-	// r_bloom, r_hdr: on the main view, after the glow so it blooms too
+	// r_motionBlur, r_bloom, r_hdr: on the main view, after the glow so it
+	// blurs and blooms too
 	if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) && !backEnd.viewParms.isPortal ) {
 		R_GPUTimerBegin( GPU_POST );
 		R_PostFXEndView( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
-			backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
+			backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight, backEnd.refdef.motionBlend );
 		R_GPUTimerEnd( GPU_POST );
 		SetViewportAndScissor();
 	}

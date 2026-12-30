@@ -72,6 +72,7 @@ cvar_t	*com_timestamps;
 cvar_t	*com_debugMessage;
 
 int		com_demoStepMsec;
+float	com_demoMsecCarry;
 int		com_benchmarkActive;
 
 // com_speeds times, in microseconds
@@ -2794,7 +2795,8 @@ Com_ModifyMsec
 ================
 */
 int Com_ModifyMsec( int msec ) {
-	int		clampTime;
+	const float	carry = com_demoMsecCarry;
+	int			clampTime;
 
 	//
 	// modify time for debugging values
@@ -2806,14 +2808,13 @@ int Com_ModifyMsec( int msec ) {
 		// instead of getting stuck at 1 msec per frame. A nonsense timescale
 		// (negative, infinite, NaN) gives no time rather than poisoning the
 		// fraction for the rest of the session.
-		static float carry;
-		float scaled = msec * com_timescale->value + carry;
+		float scaled = msec * com_timescale->value + com_demoMsecCarry;
 
 		if ( !( scaled >= 0.0f && scaled <= 1000000.0f ) ) {
-			scaled = carry = 0.0f;
+			scaled = 0.0f;
 		}
 		msec = (int)scaled;
-		carry = scaled - msec;
+		com_demoMsecCarry = scaled - msec;
 	} else if ( com_timescale->value ) {
 		msec *= com_timescale->value;
 	} else if (com_cameraMode->integer) {
@@ -2853,6 +2854,7 @@ int Com_ModifyMsec( int msec ) {
 
 	if ( com_demoplaying && ( (cl_paused && cl_paused->integer) || !com_timescale->value)) {
 		msec = 0;	// if we're playing demo and brought up menu via ESC or have timescale set to 0, pause demo
+		com_demoMsecCarry = carry;	// the fraction of the time dropped here is dropped too
 
 		// demo_step advances a paused demo once
 		if ( com_demoStepMsec > 0 && !( cl_paused && cl_paused->integer ) ) {

@@ -228,6 +228,7 @@ const struct {
 	{ "r_fbo", "0", CVAR_ARCHIVE | CVAR_LATCH },
 	{ "r_hdr", "0", CVAR_ARCHIVE | CVAR_LATCH },
 	{ "r_bloom", "0", CVAR_ARCHIVE | CVAR_LATCH },
+	{ "r_motionBlur", "0", CVAR_ARCHIVE },
 	{ "r_renderScale", "1", CVAR_ARCHIVE | CVAR_LATCH },
 	{ "cl_autolodscale", "1", CVAR_ARCHIVE },
 	{ "r_swapInterval", "0", CVAR_ARCHIVE },

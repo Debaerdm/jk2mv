@@ -1205,11 +1205,11 @@ LINES_INSERT 1554 [
 ]
 
 LINES_REPLACE 1563 [
-			group				mvvideo
+			group				video_obsolete
 ]
 
 LINES_REPLACE 1566 [
-			rect				305 391 300 20
+			rect				305 491 300 20
 ]
 
 LINES_REPLACE 1581 [
@@ -2166,6 +2166,47 @@ LINES_INSERT 2677 [
 			mouseexit
 			{
 				hide                    highlight11
+			}
+		}
+
+		itemDef
+		{
+			name                    motionblur
+			group                   mvvideo
+			type                    ITEM_TYPE_MULTI
+			text                    @MV_MOTION_BLUR
+			descText                @MV_MOTION_BLUR_INFO
+			cvar                    "r_motionBlur"
+			cvarFloatList
+			{
+				@MENUS0_OFF             0
+				@MENUS0_ON              1
+			}
+			cvarTest                "ui_r_fbo"
+			disableCvar             { "0" }
+
+			rect                    305 391 300 20
+			textalign               ITEM_ALIGN_RIGHT
+			textalignx              165
+			textaligny              -2
+			font                    2
+			textscale               0.8
+			forecolor               1 1 1 1
+			visible                 0
+
+			action
+			{
+				play                    "sound/interface/button1.wav"
+			}
+
+			mouseenter
+			{
+				show                    highlight12
+			}
+
+			mouseexit
+			{
+				hide                    highlight12
 			}
 		}
 

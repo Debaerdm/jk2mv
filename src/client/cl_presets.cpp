@@ -36,6 +36,7 @@ static const presetCvar_t presetDefaults[] = {
 	{ "r_fbo", "0" },
 	{ "r_hdr", "0" },
 	{ "r_bloom", "0" },
+	{ "r_motionBlur", "0" },
 	{ "cl_autolodscale", "1" },
 	{ "r_swapInterval", "0" },
 	{ "r_maxFrameLatency", "0" },
@@ -89,6 +90,7 @@ static const presetCvar_t presetMovieCvars[] = {
 	{ "r_fbo", "1" },
 	{ "r_hdr", "1" },
 	{ "r_bloom", "1" },
+	{ "r_motionBlur", "1" },						// live, the look the videos will have
 	{ NULL, NULL }
 };
 
@@ -99,7 +101,7 @@ static const preset_t presets[] = {
 	presetEnhanced,
 	{ "ultra", "enhanced with MSAA 8x, HDR, bloom and full model detail (CPU heavy in big fights)", &presetEnhanced, presetUltraCvars },
 	{ "competitive", "the original look without glow and vsync, lowest input lag, nearby lights first in big fights", NULL, presetCompetitiveCvars },
-	{ "movie", "enhanced with HDR, bloom, 60 fps video capture with motion blur", &presetEnhanced, presetMovieCvars },
+	{ "movie", "enhanced with HDR, bloom, motion blur, 60 fps video capture", &presetEnhanced, presetMovieCvars },
 };
 
 static const char * const presetNames[] = { "classic", "enhanced", "ultra", "competitive", "movie" };

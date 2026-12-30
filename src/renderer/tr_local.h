@@ -542,6 +542,7 @@ typedef struct {
 	int			time;				// time in milliseconds for shader effects and other time dependent rendering issues
 	int			frametime;
 	int			rdflags;			// RDF_NOWORLDMODEL, etc
+	float		motionBlend;		// r_motionBlur: weight of the view in the blend, -1 when not blended
 
 	// 1 bits will prevent the associated area from rendering at all
 	byte		areamask[MAX_MAP_AREA_BYTES];
@@ -1486,7 +1487,7 @@ GLuint	R_AllocTextureName( void );
 bool	GL_CheckForExtension( const char *ext );
 
 //
-// tr_postfx.cpp: offscreen rendering, HDR, bloom and render scale (r_fbo)
+// tr_postfx.cpp: offscreen rendering, HDR, bloom, motion blur and render scale (r_fbo)
 //
 extern cvar_t	*r_fbo;
 extern cvar_t	*r_hdr;
@@ -1495,6 +1496,8 @@ extern cvar_t	*r_bloomIntensity;
 extern cvar_t	*r_bloomThreshold;
 extern cvar_t	*r_exposure;
 extern cvar_t	*r_renderScale;
+extern cvar_t	*r_motionBlur;
+extern cvar_t	*r_motionBlurTime;
 extern cvar_t	*r_screenshotWindowSize;	// tr_init.cpp
 
 // tr_gputimer.cpp: GPU timestamps (r_gpuTimers)
@@ -1535,6 +1538,7 @@ qboolean	R_PostFXActive( void );
 qboolean	R_PostFXCanBlendFrames( void );
 void		R_PostFXBlendFrame( int subframe, int subframes );
 qboolean	RE_SetFrameBlend( int subframe, int subframes );
+void		RE_SetFrameClock( float gameFraction, float frameMsec );
 qboolean	R_PostFXBindScene( GLenum buffer );
 qboolean	R_PostFXPending( void );
 void		R_PostFXCopyFrame( int width, int height );
@@ -1542,7 +1546,8 @@ qboolean	R_PostFXGlowBegin( void );
 void		R_PostFXGlowObjectsDone( void );
 GLuint		R_PostFXGlowBlurTarget( int pass, int passes );
 void		R_PostFXGlowEnd( void );
-void		R_PostFXEndView( int x, int y, int w, int h );
+float		R_PostFXMotionBlend( const trRefdef_t *refdef );
+void		R_PostFXEndView( int x, int y, int w, int h, float motionBlend );
 GLuint		R_PostFXPresent( void );
 void	R_DeleteTextures( void );
 float	R_SumOfUsedImages( qboolean bUseFormat );

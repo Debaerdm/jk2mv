@@ -438,6 +438,7 @@ if (BuildMVMP)
 		"renderer/tr_gammapass.h"
 		"renderer/tr_WorldEffects.h"
 		"renderer/tr_dlightselect.h"
+		"renderer/tr_motionblur.h"
 		"renderer/tr_renderscale.h"
 
 		"renderer/tr_WorldEffects.cpp"
@@ -453,6 +454,7 @@ if (BuildMVMP)
 		"renderer/tr_gputimer.cpp"
 		"renderer/tr_light.cpp"
 		"renderer/tr_marks.cpp"
+		"renderer/tr_motionblur.cpp"
 		"renderer/tr_noise.cpp"
 		"renderer/tr_postfx.cpp"
 		"renderer/tr_quicksprite.cpp"
