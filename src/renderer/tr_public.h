@@ -129,9 +129,9 @@ typedef struct {
 	// is over
 	void (*FreeCaptureBuffers)( void );
 
-	// r_gpuTimers: GPU microseconds of a recent frame and of its glow and
-	// post-process passes, -1 when off
-	int (*GetGPUTimes)( int *glowUsec, int *postUsec );
+	// r_gpuTimers: GPU microseconds of a recent frame and of its glow,
+	// post-process and shadow map passes, -1 when off
+	int (*GetGPUTimes)( int *glowUsec, int *postUsec, int *shadowsUsec );
 
 	// video motion blur: the frame about to be drawn is blend frame subframe
 	// of subframes, averaged into the last one. Returns qfalse when the

@@ -5,6 +5,7 @@
 #include "../qcommon/qfiles.h"
 #include "tr_public.h"
 #include "tr_lightreach.h"
+#include "tr_shadowcube.h"
 
 #ifndef DEDICATED
 #include "qgl.h"
@@ -35,6 +36,14 @@ typedef enum
 	DLIGHT_PROJECTED
 } eDLightTypes;
 
+// r_dlightShadows: the shadow map of a light
+typedef struct {
+	int			slot;			// its squares in the texture
+	float		strength;		// less than 1 when another light is about to get them
+	vec3_t		origin;			// the middle of its blade, of the part that isn't in a wall
+	vec3_t		spread;			// from there to the end of that part
+} lightShadow_t;
+
 typedef struct dlight_s {
 	eDLightTypes	mType;
 
@@ -62,6 +71,7 @@ typedef struct dlight_s {
 	// r_dlightMode 2, set when the scene is drawn with it (R_SetupLightPass)
 	lightShape_t	shape;
 	int				cluster;			// where it is, -1 when in a wall
+	lightShadow_t	shadow;				// of the lights in shadowLights of the scene
 } dlight_t;
 
 
@@ -566,6 +576,7 @@ typedef struct {
 	int			num_dlights;
 	struct dlight_s	*dlights;
 	qboolean	lightPass;			// drawn by RB_LightPass (r_dlightMode 2)
+	unsigned	shadowLights;		// then, bits of the lights with shadows (r_dlightShadows)
 	vec3_t		lightBounds[2];		// then, of everything within reach of a light
 
 	int			numPolys;
@@ -785,6 +796,8 @@ BRUSH MODELS
 typedef struct msurface_s {
 	int					viewCount;		// if == tr.viewCount, already added
 	int					lightScene;		// if == tr.sceneCount, dlightBits are of this scene (r_dlightMode 2)
+	int					shadowScene;	// if == tr.sceneCount, shadowSurf too (r_dlightShadows)
+	int					shadowSurf;		// what casts its shadow in the surfaces of the scene, or SHADOW_*
 	struct shader_s		*shader;
 	int					fogIndex;
 
@@ -1041,6 +1054,8 @@ typedef struct {
 
 	qboolean	portalViewDrawn;	// the last view drawn was a mirror or portal view
 	qboolean	overPortalView;		// this view shows that one through its portal surface
+
+	int			shadowSlots;		// lights the batch casts shadows for, only while their maps are drawn
 } backEndState_t;
 
 /*
@@ -1108,6 +1123,9 @@ typedef struct {
 	int						currentEntityNum;
 	int						shiftedEntityNum;	// currentEntityNum << QSORT_ENTITYNUM_SHIFT
 	model_t					*currentModel;
+
+	const dlight_t			*shadowLights[SHADOW_MAX_LIGHTS];	// by slot
+	int						numShadowLights;	// only while what casts their shadows is added
 
 	viewParms_t				viewParms;
 
@@ -1397,6 +1415,10 @@ int R_CullPointAndRadius( vec3_t origin, float radius );
 int R_CullLocalPointAndRadius( vec3_t origin, float radius );
 
 void R_RotateForEntity( const trRefEntity_t *ent, const viewParms_t *viewParms, orientationr_t *ori );
+void R_RotateForViewer( void );
+void R_SetupFrustum( void );
+void R_SetupProjection( void );
+void R_RadixSort( drawSurf_t *source, int size );
 
 /*
 ** GL wrapper/helper functions
@@ -1522,6 +1544,7 @@ extern cvar_t	*r_screenshotWindowSize;	// tr_init.cpp
 typedef enum {
 	GPU_GLOW,		// dynamic glow
 	GPU_POST,		// gamma pass and r_fbo effects
+	GPU_SHADOWS,	// shadow maps of the lights (r_dlightShadows)
 	GPU_SECTIONS
 } gpuSection_t;
 extern cvar_t	*r_gpuTimers;
@@ -1531,7 +1554,7 @@ void		R_GPUTimerFrameBegin( void );
 void		R_GPUTimerFrameEnd( void );
 void		R_GPUTimerBegin( gpuSection_t section );
 void		R_GPUTimerEnd( gpuSection_t section );
-int			RE_GetGPUTimes( int *glowUsec, int *postUsec );
+int			RE_GetGPUTimes( int *glowUsec, int *postUsec, int *shadowsUsec );
 extern cvar_t	*r_maxFrameLatency;
 void		R_LimitFrameLatency( void );
 
@@ -1572,11 +1595,35 @@ extern cvar_t	*r_dlightRelief;
 void		R_InitLightPass( void );
 void		R_ShutdownLightPass( void );
 void		R_UpdateLightPass( void );
+qboolean	R_LightPassShadows( void );
 void		R_SetupLightPass( trRefdef_t *refdef );
 void		RB_LightPass( const image_t *image, const vec2_t *texCoords );
 // tr_world.cpp
 int			R_LightPassCluster( const dlight_t *dl );
-void		R_LightPassModel( trRefEntity_t *ent, float radius );
+qboolean	R_LightPassModel( trRefEntity_t *ent, float radius );
+
+// tr_lightshadow.cpp: their shadows (r_dlightShadows)
+#define SHADOW_UNIT			6	// texture units of the shadow maps: a depth compared with them,
+#define SHADOW_DEPTH_UNIT	7	// and the depths themselves
+extern cvar_t	*r_dlightShadows;
+void		R_InitShadowMaps( void );
+void		R_ShutdownShadowMaps( void );
+int			R_UpdateShadowMaps( void );
+qboolean	R_ShadowMapsSoft( void );
+void		R_ShadowMapScale( vec4_t scale );
+void		R_SetupLightShadows( const viewParms_t *parms );
+const shader_t	*R_ShadowShader( const shader_t *shader );
+int			R_AddShadowSurf( surfaceType_t *surface, const shader_t *shader, int entityNum, int slots );
+void		R_AddShadowSlots( int index, int slots );
+void		RB_ShadowBatch( void );
+const void	*RB_ShadowMaps( const void *data );
+// tr_shade.cpp
+const vec2_t	*R_BindShadowTexture( shaderStage_t *stage );
+// tr_world.cpp
+float		R_ShadowScore( const dlight_t *dl );
+void		R_SetShadowOrigin( dlight_t *dl, float pointSpread );
+void		R_AddShadowWorld( void );
+void		R_AddShadowBrushModel( const trRefEntity_t *ent );
 void		R_ShutdownCaptureBuffers( void );
 
 void		R_InitPostFX( void );
@@ -1597,6 +1644,7 @@ qboolean	RE_SetFrameBlend( int subframe, int subframes );
 void		RE_SetFrameClock( float gameFraction, float frameMsec );
 qboolean	R_PostFXBindScene( GLenum buffer );
 qboolean	R_PostFXPending( void );
+GLuint		R_PostFXFramebuffer( void );
 void		R_PostFXCopyFrame( int width, int height );
 void		R_PostFXCopyFrameArea( int x, int y, int width, int height );
 qboolean	R_PostFXGlowBegin( void );
@@ -2013,6 +2061,7 @@ typedef enum {
 	RC_STRETCH_PIC,
 	RC_TRANSFORM_PIC,
 	RC_DRAW_SURFS,
+	RC_SHADOW_MAPS,		// a drawSurfsCommand_t
 	RC_DRAW_BUFFER,
 	RC_SWAP_BUFFERS,
 	RC_WORLD_EFFECTS,

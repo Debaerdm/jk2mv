@@ -1083,7 +1083,7 @@ R_RadixSort
 Radix sort with 4 byte size buckets
 ===============
 */
-static void R_RadixSort(drawSurf_t *source, int size)
+void R_RadixSort(drawSurf_t *source, int size)
 {
 	static drawSurf_t scratch[MAX_DRAWSURFS];
 	R_Radix(0, size, source, scratch);

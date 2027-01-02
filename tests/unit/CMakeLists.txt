@@ -197,6 +197,12 @@ add_jk2mv_test(test_tr_lightreach
   ${CMAKE_SOURCE_DIR}/src/renderer/tr_lightreach.cpp
 )
 
+# their shadow maps (r_dlightShadows)
+add_jk2mv_test(test_tr_shadowcube
+  test_tr_shadowcube.cpp
+  ${CMAKE_SOURCE_DIR}/src/renderer/tr_shadowcube.cpp
+)
+
 # ==============================================================================
 # Renderer: render size of r_renderScale (links the real engine source)
 # ==============================================================================

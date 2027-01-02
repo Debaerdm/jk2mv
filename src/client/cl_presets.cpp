@@ -32,6 +32,7 @@ static const presetCvar_t presetDefaults[] = {
 	{ "r_subdivisions", "4" },
 	{ "r_lodCurveError", "250" },
 	{ "r_dlightMode", "0" },
+	{ "r_dlightShadows", "4" },
 	{ "r_dlightPriority", "0" },
 	{ "r_fbo", "0" },
 	{ "r_hdr", "0" },
@@ -68,7 +69,7 @@ static const presetCvar_t presetEnhancedCvars[] = {
 // bloom and stay colored instead of clipping to white
 static const presetCvar_t presetUltraCvars[] = {
 	{ "r_ext_multisample", "8" },
-	{ "r_dlightMode", "2" },						// sabers light up the room around them
+	{ "r_dlightMode", "2" },						// sabers light up the room around them, with shadows
 	{ "cl_autolodscale", "0" },						// full model detail with many players
 	{ "r_fbo", "1" },
 	{ "r_hdr", "1" },
@@ -89,6 +90,7 @@ static const presetCvar_t presetMovieCvars[] = {
 	{ "cl_aviMotionJpegQuality", "95" },
 	{ "cl_aviMotionBlur", "4" },					// 4 frames blended per video frame
 	{ "r_dlightMode", "2" },						// sabers light up the room around them
+	{ "r_dlightShadows", "8" },						// each one with its shadows, at any speed
 	{ "r_fbo", "1" },
 	{ "r_hdr", "1" },
 	{ "r_bloom", "1" },

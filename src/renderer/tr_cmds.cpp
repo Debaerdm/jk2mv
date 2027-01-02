@@ -396,7 +396,7 @@ void RE_BeginFrame( stereoFrame_t stereoFrame, qboolean skipBackend ) {
 		r_ext_texture_filter_anisotropic->modified = qfalse;
 	}
 
-	if ( r_dlightMode->modified ) {
+	if ( r_dlightMode->modified || r_dlightShadows->modified ) {
 		R_SyncRenderThread();
 		R_UpdateLightPass();
 	}

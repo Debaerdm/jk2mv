@@ -1,4 +1,4 @@
-# Passation : l'état au 2026-12-30
+# Passation : l'état au 2027-01-02
 
 Ce fichier dit où en est `master` et comment continuer sur la machine Windows du propriétaire. Le détail par phase est dans docs/ROADMAP.md (une liste « Avancement » par phase), les cvars et commandes dans CVARS.rst.
 
@@ -12,7 +12,7 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
   - `fe-ghoul2-cpu` : les caches complets de FE-3, qui remplacent les deux caches du tour d'octobre ;
   - `vq3-px12` : captures et vidéo relues en arrière-plan, MJPEG encodé sur plusieurs threads (`r_captureAsync`), glow des miroirs et portails limité à leur surface. Fusionné avec « a capture without memory fails alone » : sans mémoire, l'encodage en arrière-plan rend la main à la lecture directe.
 - Puis, le même jour : les marques sur le monde et les traces dans les courbes, trouvées au profileur (+22 % dans une mêlée au sabre, au bit près), et la console Windows qui ne perd plus de touches. `r_vbo` (RB-5) est écrit et juste mais ne gagne rien : il reste sur la branche locale `rb5-world-vbo-master`, voir docs/ROADMAP.md.
-- **Le cap depuis le 2026-12-30 : le visuel d'abord, la 1.05 en parallèle** (docs/ROADMAP.md, phase 5). `r_dlightMode 2` est livré ; la suite est l'ombre portée des sabres, puis les correctifs qui précèdent l'étape 2 de la 1.05 (fin du §8 de docs/PROTOCOL-1.05.md).
+- **Le cap depuis le 2026-12-30 : le visuel d'abord, la 1.05 en parallèle** (docs/ROADMAP.md, phase 5). `r_dlightMode 2` et les ombres portées des sabres (`r_dlightShadows`) sont livrés ; la suite : les correctifs qui précèdent l'étape 2 de la 1.05 (fin du §8 de docs/PROTOCOL-1.05.md), puis le relief sous l'éclairage fixe.
 - Le tour du 2026-10-11 a repris trois branches locales par cherry-pick, dans cet ordre :
   - `claude/fe3-ghoul2-cache` : les deux premiers caches de FE-3 (liste des os utilisés par instance, shader de chaque surface pour le dernier skin et le dernier modèle) et `bench_ghoul2` sorti des dénormaux ; restent les caches (c), (d) et (e) de ROADMAP.md.
   - `claude/review-notes-server` : les notes basses de SV-11 (noms de démo refusés, fichier fini net après une erreur d'écriture, chemins longs, `svstoprecord all`, client non pur), SV-3 (snapshot complet quand la base du delta est sortie de l'anneau du client), SV-13, BM-7 et SV-2 (`bench_huffman`) ; restent celles listées plus bas, surtout le démarrage d'une démo dans la frame serveur.
@@ -27,7 +27,9 @@ Ce fichier dit où en est `master` et comment continuer sur la machine Windows d
 
 ## Ce qui a été vérifié
 
-- **`r_dlightMode 2`, sous Windows** (RTX 4080) : 899 tests verts, `smoke_render` (nouvelle scène `dlight_room`) et `smoke_client` verts, images regardées sur sept démos ; modes 0 et 1 identiques au pixel près à 22661b8 (360 et 240 images). **Pas vérifié** : la troisième valeur dans le vrai menu, d'autres cartes graphiques, Mesa et macOS (la CI le dira pour Mesa).
+- **`r_dlightShadows`, sous Windows** (RTX 4080) : 909 tests verts, `smoke_client` et `smoke_render` verts, avec une nouvelle scène, `ci_shadow` : derrière le poteau et la grille le mur ne reçoit plus rien, à côté et à travers le trou de la grille rien ne change, avec MSAA et `r_renderScale 2` aussi, et quand le réglage change en cours de partie. Modes 0 et 1, et mode 2 avec `r_dlightShadows 0` : 960 images identiques à 84c2fc8, son compris. Images regardées sur huit démos, dont un miroir. **Pas vérifié** : une autre carte graphique, et macOS, où les ombres n'ont pas de bord doux (pas de sampler objects en OpenGL 2.1).
+- **`JK2MV_NO_DIALOG=1`** dans l'environnement : un jeu lancé par un test qui plante écrit son journal et se ferme, sans fenêtre d'erreur à fermer. À poser pour tout essai automatique.
+- **`r_dlightMode 2`, sous Windows** (RTX 4080) : 899 tests verts, `smoke_render` (nouvelle scène `dlight_room`) et `smoke_client` verts, images regardées sur sept démos ; modes 0 et 1 identiques au pixel près à 22661b8 (360 et 240 images). Sous Mesa, la CI passe la même scène. **Pas vérifié** : la troisième valeur dans le vrai menu, d'autres cartes graphiques et macOS.
 
 - **Tour du 2026-12-30, sous Windows** (MSVC 2022 x64, RTX 4080, assets retail) :
   - ctest : 892 tests, tous verts, les tests Kyle compris (jamais passés auparavant avec les caches de FE-3 ; 827 sur 827 pour 634f04a) ; `smoke_render` et `smoke_client` verts dans de vraies fenêtres ;

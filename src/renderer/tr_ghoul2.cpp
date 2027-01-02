@@ -2084,6 +2084,12 @@ void R_AddGhoulSurfaces( trRefEntity_t *ent ) {
 		return;
 	}
 
+	// some effects leave the radius of their models at 0
+	if ( tr.refdef.lightPass && !R_LightPassModel( ent, MAX( ent->e.radius, 64.0f ) * R_GLargestScale( ent ) ) )
+	{
+		return;
+	}
+
 	// are any of these models setting a new origin?
 	for (size_t i = 0; i < ghoul2.size(); i++)
 	{
@@ -2139,12 +2145,6 @@ void R_AddGhoulSurfaces( trRefEntity_t *ent ) {
 
 	modelList = G2_ModelListAlloc(ghoul2, modelListStack);
 #ifndef DEDICATED
-	if ( tr.refdef.lightPass )
-	{
-		// some effects leave the radius of their models at 0
-		R_LightPassModel( ent, MAX( ent->e.radius, 64.0f ) * R_GLargestScale( ent ) );
-	}
-
 	// set up lighting now that we know we aren't culled
 	if ( !personalModel || r_shadows->integer > 1 )
 	{

@@ -837,6 +837,16 @@ static const image_t *LightPassTexture( const vec2_t **texCoords ) {
 	return best->bundle[bestBundle].image[0];
 }
 
+// r_dlightShadows: the texture with the holes of a stage, bound, and its
+// coordinates
+const vec2_t *R_BindShadowTexture( shaderStage_t *stage ) {
+	const int bundle = stage->bundle[0].isLightmap && stage->bundle[1].image[0] ? 1 : 0;
+
+	ComputeTexCoords( stage );
+	R_BindAnimatedImage( &stage->bundle[bundle] );
+	return tess.svars.texcoords[bundle];
+}
+
 /*
 ===================
 ProjectDlightTexture
@@ -1888,6 +1898,10 @@ void RB_EndSurface( void ) {
 		ri.Error (ERR_DROP, "RB_EndSurface() - SHADER_MAX_VERTEXES hit");
 	}
 
+	if ( backEnd.shadowSlots ) {
+		RB_ShadowBatch();
+		return;
+	}
 	if ( tess.shader == tr.shadowShader ) {
 		RB_ShadowTessEnd();
 		return;

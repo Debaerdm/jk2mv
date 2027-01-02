@@ -224,6 +224,7 @@ const struct {
 	{ "r_subdivisions", "4", CVAR_ARCHIVE | CVAR_LATCH },
 	{ "r_lodCurveError", "250", CVAR_ARCHIVE },
 	{ "r_dlightMode", "0", CVAR_ARCHIVE },
+	{ "r_dlightShadows", "4", CVAR_ARCHIVE },
 	{ "r_dlightPriority", "0", CVAR_ARCHIVE },
 	{ "r_fbo", "0", CVAR_ARCHIVE | CVAR_LATCH },
 	{ "r_hdr", "0", CVAR_ARCHIVE | CVAR_LATCH },

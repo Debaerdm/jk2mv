@@ -364,10 +364,11 @@ static int R_LightPassSurface( msurface_t *surf, int leafBits ) {
 ==================
 R_LightPassModel
 
-The lights of a model within radius of its origin
+The lights of a model within radius of its origin. qfalse when only its
+shadows are wanted, and it casts none.
 ==================
 */
-void R_LightPassModel( trRefEntity_t *ent, float radius ) {
+qboolean R_LightPassModel( trRefEntity_t *ent, float radius ) {
 	const mnode_t *leaf = NULL;
 
 	ent->dlightBits = 0;
@@ -382,6 +383,243 @@ void R_LightPassModel( trRefEntity_t *ent, float radius ) {
 		}
 		if ( R_LightSeesLeaf( dl, leaf ) ) {
 			ent->dlightBits |= 1U << i;
+		}
+	}
+	return (qboolean)( !tr.numShadowLights || ( ent->dlightBits & tr.refdef.shadowLights ) );
+}
+
+/*
+=============================================================
+
+	WHAT CASTS THEIR SHADOWS (tr_lightshadow.cpp)
+
+=============================================================
+*/
+
+// shadowSurf of a surface that isn't in the surfaces of the scene
+#define SHADOW_WAITING	-1		// it will be when a light gets to it
+#define SHADOW_NEVER	-2		// it casts none, or there is no room
+
+/*
+==================
+R_OpenPart
+
+How far the line from start along dir goes before it enters a wall: to when
+there is none. from and to are parts of dir.
+==================
+*/
+static float R_OpenPart( const mnode_t *node, const vec3_t start, const vec3_t dir, float from, float to ) {
+	while ( node->contents == -1 ) {
+		const cplane_t	*plane = node->plane;
+		const float		distance = DotProduct( start, plane->normal ) - plane->dist;
+		const float		slope = DotProduct( dir, plane->normal );
+		const float		d1 = distance + from * slope, d2 = distance + to * slope;
+		const int		side = d1 > 0.0f ? 0 : 1;
+
+		if ( ( d1 > 0.0f ) != ( d2 > 0.0f ) ) {
+			const float	middle = Com_Clamp( from, to, from + ( to - from ) * d1 / ( d1 - d2 ) );
+			const float	open = R_OpenPart( node->children[side], start, dir, from, middle );
+
+			if ( open < middle ) {
+				return open;
+			}
+			from = middle;
+			node = node->children[!side];
+		} else {
+			node = node->children[side];
+		}
+	}
+	return node->cluster < 0 ? from : to;
+}
+
+/*
+==================
+R_SetShadowOrigin
+
+Where the shadows of a light start: the middle of its blade, or of the part
+of it that is out of the walls
+==================
+*/
+void R_SetShadowOrigin( dlight_t *dl, float pointSpread ) {
+	const float		*start = dl->shape.start, *blade = dl->shape.blade;
+	lightShadow_t	*shadow = &dl->shadow;
+
+	if ( VectorLengthSquared( blade ) < 1.0f ) {
+		VectorCopy( start, shadow->origin );
+		VectorSet( shadow->spread, 0.0f, 0.0f, pointSpread );
+		return;
+	}
+	float	first = 0.0f, open = R_OpenPart( tr.world->nodes, start, blade, 0.0f, 1.0f );
+
+	if ( open <= 0.0f ) {
+		// the hand is in a wall, maybe not the other end
+		vec3_t end, back;
+
+		VectorAdd( start, blade, end );
+		VectorNegate( blade, back );
+		open = R_OpenPart( tr.world->nodes, end, back, 0.0f, 1.0f );
+		first = 1.0f - open;
+		if ( open <= 0.0f ) {
+			first = 0.0f;
+			open = 1.0f;
+		}
+	}
+	VectorMA( start, first + 0.5f * open, blade, shadow->origin );
+	VectorScale( blade, 0.5f * open, shadow->spread );
+}
+
+// is there a place that the light and the view can both see?
+static bool R_LightInSight( const dlight_t *dl ) {
+	const int	cluster = R_PointInLeaf( tr.viewParms.pvsOrigin )->cluster;
+
+	if ( dl->cluster < 0 || cluster < 0 || !tr.world->vis ) {
+		return true;
+	}
+	const byte	*fromLight = R_ClusterPVS( dl->cluster ), *fromView = R_ClusterPVS( cluster );
+
+	for ( int i = 0; i < tr.world->clusterBytes; i++ ) {
+		if ( fromLight[i] & fromView[i] ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+==================
+R_ShadowScore
+
+How much the shadows of a light matter in the view of tr.viewParms: how large
+its sphere looks there. Goes down to 0 before it leaves the view.
+==================
+*/
+float R_ShadowScore( const dlight_t *dl ) {
+	const float	*center = dl->shape.center;
+	const float	radius = dl->shape.radius;
+	float		inside = radius;
+
+	for ( int i = 0; i < 4; i++ ) {
+		const cplane_t	*plane = &tr.viewParms.frustum[i];
+		const float		distance = DotProduct( center, plane->normal ) - plane->dist + radius;
+
+		inside = MIN( inside, distance );
+	}
+	if ( inside <= 0.0f || !R_LightInSight( dl ) ) {
+		return 0.0f;
+	}
+	const float	distance = Distance( center, tr.viewParms.ori.origin );
+	const float	bright = MAX( dl->color[0], MAX( dl->color[1], dl->color[2] ) );
+
+	return radius / MAX( distance, 0.25f * radius ) * MIN( 2.0f * inside / radius, 1.0f ) * Com_Clamp( 0.0f, 1.0f, bright );
+}
+
+static void R_AddShadowWorldSurface( msurface_t *surf, int slots ) {
+	const vec3_t	*bounds;
+	const cplane_t	*plane = NULL;
+
+	if ( surf->shadowScene != tr.sceneCount ) {
+		surf->shadowScene = tr.sceneCount;
+		surf->shadowSurf = R_ShadowShader( surf->shader ) ? SHADOW_WAITING : SHADOW_NEVER;
+	}
+	if ( surf->shadowSurf == SHADOW_NEVER ) {
+		return;
+	}
+	switch ( *surf->data ) {
+	case SF_FACE:
+		bounds = ( (srfSurfaceFace_t *)surf->data )->bounds;
+		// the other side of a wall has its own face
+		plane = surf->shader->cullType == CT_FRONT_SIDED ? &( (srfSurfaceFace_t *)surf->data )->plane : NULL;
+		break;
+	case SF_GRID:
+		bounds = ( (srfGridMesh_t *)surf->data )->meshBounds;
+		break;
+	case SF_TRIANGLES:
+		bounds = ( (srfTriangles_t *)surf->data )->bounds;
+		break;
+	default:
+		surf->shadowSurf = SHADOW_NEVER;
+		return;
+	}
+	for ( int i = 0; i < tr.numShadowLights; i++ ) {
+		const dlight_t *dl = tr.shadowLights[i];
+
+		if ( ( slots & ( 1 << i ) ) && ( !R_LightTouchesBox( &dl->shape, bounds[0], bounds[1] ) ||
+			( plane && DotProduct( dl->shadow.origin, plane->normal ) <= plane->dist ) ) ) {
+			slots &= ~( 1 << i );
+		}
+	}
+	if ( !slots ) {
+		return;
+	}
+	if ( surf->shadowSurf == SHADOW_WAITING ) {
+		surf->shadowSurf = R_AddShadowSurf( surf->data, R_ShadowShader( surf->shader ), REFENTITYNUM_WORLD, slots );
+		if ( surf->shadowSurf < 0 ) {
+			surf->shadowSurf = SHADOW_NEVER;
+		}
+	} else {
+		R_AddShadowSlots( surf->shadowSurf, slots );
+	}
+}
+
+static void R_AddShadowNode( const mnode_t *node, int slots ) {
+	while ( node->contents == -1 ) {
+		int front = 0, back = 0;
+
+		for ( int i = 0; i < tr.numShadowLights; i++ ) {
+			if ( slots & ( 1 << i ) ) {
+				const lightShape_t	*shape = &tr.shadowLights[i]->shape;
+				const float			distance = DotProduct( shape->center, node->plane->normal ) - node->plane->dist;
+
+				front |= ( distance > -shape->radius ) << i;
+				back |= ( distance < shape->radius ) << i;
+			}
+		}
+		if ( front && back ) {
+			R_AddShadowNode( node->children[0], front );
+		}
+		node = node->children[back ? 1 : 0];
+		slots = back ? back : front;
+	}
+
+	for ( int i = 0; i < tr.numShadowLights; i++ ) {
+		const dlight_t *dl = tr.shadowLights[i];
+
+		if ( ( slots & ( 1 << i ) ) && ( !R_LightTouchesBox( &dl->shape, node->mins, node->maxs ) ||
+			!R_LightSeesLeaf( dl, node ) ) ) {
+			slots &= ~( 1 << i );
+		}
+	}
+	for ( int i = 0; slots && i < node->nummarksurfaces; i++ ) {
+		R_AddShadowWorldSurface( node->firstmarksurface[i], slots );
+	}
+}
+
+// the walls around the lights of tr.shadowLights
+void R_AddShadowWorld( void ) {
+	R_AddShadowNode( tr.world->nodes, ( 1 << tr.numShadowLights ) - 1 );
+}
+
+// a door, a lift...
+void R_AddShadowBrushModel( const trRefEntity_t *ent ) {
+	const bmodel_t	*bmodel = tr.currentModel->bmodel;
+	const float		radius = 0.5f * Distance( bmodel->bounds[0], bmodel->bounds[1] );
+	vec3_t			center;
+	int				slots = 0;
+
+	VectorCopy( ent->e.origin, center );
+	for ( int i = 0; i < 3; i++ ) {
+		VectorMA( center, 0.5f * ( bmodel->bounds[0][i] + bmodel->bounds[1][i] ), ent->e.axis[i], center );
+	}
+	for ( int i = 0; i < tr.numShadowLights; i++ ) {
+		slots |= R_LightTouchesSphere( &tr.shadowLights[i]->shape, center, radius ) << i;
+	}
+	for ( int i = 0; slots && i < bmodel->numSurfaces; i++ ) {
+		const msurface_t	*surf = bmodel->firstSurface + i;
+		const surfaceType_t	type = *surf->data;
+		const shader_t		*shader = R_ShadowShader( surf->shader );
+
+		if ( shader && ( type == SF_FACE || type == SF_GRID || type == SF_TRIANGLES ) ) {
+			R_AddShadowSurf( surf->data, shader, tr.currentEntityNum, slots );
 		}
 	}
 }

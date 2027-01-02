@@ -586,6 +586,7 @@ void RE_RenderScene( const refdef_t *fd ) {
 
 	VectorCopy( fd->vieworg, parms.pvsOrigin );
 
+	R_SetupLightShadows( &parms );
 	R_RenderView( &parms );
 
 	// the next scene rendered in this frame will tack on after this one

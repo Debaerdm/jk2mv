@@ -443,11 +443,12 @@ Client-Side
 :Values: "0", "1"
 :Default: "0"
 :Description:
-   Measure the GPU time of each frame, and of the dynamic glow and the
-   post-process passes (gamma, ``r_fbo`` effects), with GL timestamps read a
-   few frames later so nothing waits for the GPU. ``cl_perfOverlay`` shows
-   them and ``benchmark`` adds GPU time percentiles and a gpu_usec column.
-   Needs OpenGL 3.3 or ARB_timer_query.
+   Measure the GPU time of each frame, and of the dynamic glow, the
+   post-process passes (gamma, ``r_fbo`` effects) and the shadow maps
+   (``r_dlightShadows``), with GL timestamps read a few frames later so
+   nothing waits for the GPU. ``cl_perfOverlay`` shows them and ``benchmark``
+   adds GPU time percentiles and a gpu_usec column. Needs OpenGL 3.3 or
+   ARB_timer_query.
 
 ..
 
@@ -483,9 +484,24 @@ Client-Side
      leaves the sides facing away from the light dark.
    | 2: lights that fill the room: a saber shines from its whole blade and
      reaches the walls around it, players are lit per pixel too, and surfaces
-     get relief and reflections made from their texture. There are no
-     shadows: a light can show on the other side of a thin wall. Set by the
-     ``ultra`` and ``movie`` presets. Needs OpenGL 2.1, otherwise 1 is used.
+     get relief and reflections made from their texture. The lights that
+     matter most cast shadows (``r_dlightShadows``); the others can show on
+     the other side of a thin wall. Set by the ``ultra`` and ``movie``
+     presets. Needs OpenGL 2.1, otherwise 1 is used.
+
+..
+
+:Name: r_dlightShadows
+:Values: "0" - "8"
+:Default: "4"
+:Description:
+   With ``r_dlightMode 2``, how many lights cast shadows at once: those that
+   fill most of the view, sabers first of all. Walls, doors and players stop
+   their light, your own body too in the first person view; grates and leaves
+   let it through their holes. A shadow is sharp where it starts and gets
+   softer away from there. In a big fight each light takes some time from the
+   CPU and the graphics card. 0: no shadows, 8 in the ``movie`` preset. Needs
+   framebuffer objects, otherwise the lights cast none.
 
 ..
 

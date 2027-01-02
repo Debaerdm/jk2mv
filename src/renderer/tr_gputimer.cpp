@@ -233,12 +233,12 @@ void R_LimitFrameLatency( void ) {
 ==================
 RE_GetGPUTimes
 
-GPU time of the latest finished frame in microseconds, with the glow and the
-post-process passes (gamma, r_fbo effects) if the pointers are not NULL; -1
-when r_gpuTimers is off or unsupported
+GPU time of the latest finished frame in microseconds, with the glow, the
+post-process (gamma, r_fbo effects) and the shadow map passes if the pointers
+are not NULL; -1 when r_gpuTimers is off or unsupported
 ==================
 */
-int RE_GetGPUTimes( int *glowUsec, int *postUsec ) {
+int RE_GetGPUTimes( int *glowUsec, int *postUsec, int *shadowsUsec ) {
 	if ( !R_GPUTimersOn() ) {
 		return -1;
 	}
@@ -247,6 +247,9 @@ int RE_GetGPUTimes( int *glowUsec, int *postUsec ) {
 	}
 	if ( postUsec ) {
 		*postUsec = gpu.sectionUsec[GPU_POST];
+	}
+	if ( shadowsUsec ) {
+		*shadowsUsec = gpu.sectionUsec[GPU_SHADOWS];
 	}
 	return gpu.frameUsec;
 }

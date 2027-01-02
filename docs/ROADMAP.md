@@ -279,7 +279,7 @@ Jamais touchés par un preset : `com_maxfps` (lié à la physique de saut), `sna
 On enrichit notre renderer par étapes visibles, toutes en option, au lieu de porter `rd-rend2` d'OpenJK : 62 fichiers (environ 1,9 Mo) liés au Ghoul2 de Jedi Academy, 157 fonctions exportées contre 86 chez nous. Le port perdrait au départ nos ajouts et changerait peu l'image sans nouvelles textures.
 
 1. **Fait : `r_dlightMode 2`**, activé par `ultra` et `movie`. Les sabres éclairent la pièce sur toute leur lame et trois fois plus loin, les personnages sont éclairés par pixel, les surfaces ont du relief et des reflets tirés de leur texture (src/renderer/tr_lightpass.cpp en GLSL 1.20, tr_lightreach.cpp pour les calculs). Coût mesuré sur RTX 4080 en 1080p : 204 à 181 fps dans la plus grosse mêlée.
-2. **Ensuite : les ombres portées des sabres**, qui régleront aussi la lumière visible derrière un mur fin.
+2. **Fait : les ombres portées des sabres**, `r_dlightShadows` (4 lumières par défaut, 8 dans `movie`, 0 pour les couper). Les lumières qui comptent le plus dans la vue dessinent ce qu'elles voient autour d'elles dans six carrés d'une texture de profondeur (src/renderer/tr_lightshadow.cpp, calculs et tests dans tr_shadowcube.cpp) ; le programme des lumières y cherche quelle part de la lame chaque pixel voit, d'où des ombres nettes au contact et plus douces au loin. Murs, portes, personnages et grilles arrêtent la lumière : elle ne traverse plus les murs fins. Coût mesuré sur RTX 4080 en 1080p : 215 à 185 fps dans la plus grosse mêlée ; c'est le processeur qui limite, et les sommets partent une seule fois pour toutes les lumières. Une ombre peut annoncer un adversaire avant qu'on le voie : c'est un choix de rendu, hors de `competitive`.
 3. Puis le relief sous l'éclairage fixe, les reflets des sols, et un script local qui agrandit les textures (le dépôt est public : le script, jamais les textures).
 
 Essayé sur un prototype : l'ombrage des recoins (SSAO) ne se voit presque pas, le relief sous l'éclairage fixe reste discret.
@@ -398,7 +398,7 @@ Avant tout code (toi, un week-end) : BM-3 et BM-4, décrits au §5.
 - **Relever `MAX_CLIENTS`, `MAX_GENTITIES` ou la limite de 256 entités par snapshot** : c'est du protocole ou de l'ABI des VM, donc interdit par la contrainte de compatibilité.
 - **Paralléliser la simulation du jeu** : syscalls VM synchrones et CM global. Seule la phase snapshots (SV-8) est parallélisable, et son gain reste inconnu tant que BM-7 n'a pas mesuré.
 - **JIT QVM Quake3e (SV-10), relais MVTV (SV-12), skinning GPU (FE-8), pool de threads Ghoul2 (FE-6), évaluation paresseuse des points d'attache (FE-7)** : chacun L ou XL. Ce sont des spikes go/no-go à lancer seulement si un profil montre que leur cible pèse au moins 20 % du temps de frame.
-- **SSAO (VQ-13), shadow maps joueurs (VQ-16)** : coût CPU (double skinning), équité (ombres visibles derrière les coins), peu de « wow » par heure investie.
+- **SSAO (VQ-13), shadow maps joueurs sous l'éclairage fixe (VQ-16 ; celles des sabres et des tirs existent, voir la phase 5)** : coût CPU (double skinning), équité (ombres visibles derrière les coins), peu de « wow » par heure investie.
 - **Fusion d'étapes sur 4 TMU (RB-10)** : écart d'environ 1 LSB, gain incertain. On regarde seulement si `r_speeds 8` montre beaucoup de shaders à 3 étapes ou plus.
 - **API temps sub-ms (PX-23) et navigateur 2.0 (PX-24)** : demandent des changements dans mvsdk, coordination amont nécessaire.
 - **Discord Rich Presence (PX-19)** : dépendance tierce et question de vie privée, plus tard et opt-in.

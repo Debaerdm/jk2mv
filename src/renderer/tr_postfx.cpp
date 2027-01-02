@@ -739,6 +739,11 @@ qboolean R_PostFXPending( void ) {
 	return pfx.drawing;
 }
 
+// what the scene is drawn to, 0 for the window: for a pass with its own target
+GLuint R_PostFXFramebuffer( void ) {
+	return !pfx.drawing ? 0 : pfx.samples ? pfx.msaaFbo : pfx.scene.fbo;
+}
+
 static qboolean R_FramebufferComplete( void ) {
 	return (qboolean)( qglCheckFramebufferStatus( GL_FRAMEBUFFER ) == GL_FRAMEBUFFER_COMPLETE );
 }

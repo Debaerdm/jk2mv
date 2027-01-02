@@ -12,6 +12,10 @@ driver and software OpenGL, and checks the screenshots:
   - every effect at once with MSAA runs without a GL error
   - per-pixel dynamic lights (r_dlightMode 1) light the wall and floor near
     the light without the classic vertical smear above it
+  - the lights of r_dlightMode 2 cast shadows (r_dlightShadows): that of a
+    post on the wall and that of a grate, which keeps its hole, where they
+    should be and nowhere else; with MSAA and r_renderScale 2 too, and after
+    r_dlightShadows changes in a running game
   - with r_fbo the color grade tints the 3D view as before but no longer the
     console drawn over it
   - past 32 dynamic lights, r_dlightPriority keeps the visible one that the
@@ -95,6 +99,19 @@ DLIGHT_RUNS = {
     'crowd_classic': (DLIGHT_SCENE[:-1] + ['dlights'], ['+set', 'r_dlightPriority', '0']),
     'crowd': (DLIGHT_SCENE[:-1] + ['dlights'], ['+set', 'r_dlightPriority', '1']),
 }
+# the same view in ci_shadow, with what casts shadows in front of the wall
+SHADOW_SCENE = ['+testscene', 'ci_shadow', '200', '0', '96', '0', '0']
+SHADOW_ROOM = ['+set', 'r_dlightMode', '2']
+SHADOW_RUNS = {
+    'shadow_nolight': (SHADOW_SCENE, [], ()),
+    'shadow_off': (SHADOW_SCENE + ['dlight'], SHADOW_ROOM + ['+set', 'r_dlightShadows', '0'], ()),
+    'shadow_on': (SHADOW_SCENE + ['dlight'], SHADOW_ROOM, ()),
+    'shadow_scale2': (SHADOW_SCENE + ['dlight'], SHADOW_ROOM + [
+        '+set', 'r_fbo', '1', '+set', 'r_ext_multisample', '4', '+set', 'r_renderScale', '2'], ()),
+    # none, then a texture for 8 lights, then one for 2
+    'shadow_change': (SHADOW_SCENE + ['dlight'], SHADOW_ROOM + ['+set', 'r_dlightShadows', '0'], (
+        '+seta', 'r_dlightShadows', '8', '+wait', '5', '+seta', 'r_dlightShadows', '2', '+wait', '5')),
+}
 # in front of the mirror on the back wall, looking at it: it shows the room
 # behind the camera, the lamp cut in two by its edge in the middle of the view
 MIRROR_SCENE = ['+testscene', 'ci_box', '-300', '0', '208', '180', '0', 'mirror']
@@ -141,6 +158,13 @@ FLOOR = (100, 400, 540, 470)
 WALL_AT_LIGHT = (312, 274, 328, 288)
 WALL_ABOVE_LIGHT = (312, 6, 328, 22)
 FLOOR_UNDER_LIGHT = (300, 440, 340, 470)
+# in the shadow scene, on the wall at the height of the light: the shadow of
+# the post, next to it, the shadow of the grate (seen through its hole), and
+# what its hole lets through
+POST_SHADOW = (238, 274, 253, 288)
+BESIDE_POST = (200, 274, 222, 288)
+GRATE_SHADOW = (385, 274, 413, 288)
+GRATE_HOLE = (432, 274, 470, 288)
 # with the console open: its background, and the view under it
 CONSOLE_BACK = (100, 60, 540, 200)
 VIEW_UNDER_CONSOLE = (100, 400, 540, 470)
@@ -186,12 +210,15 @@ class Shot:
         n = (x1 - x0) * (y1 - y0)
         return [t / n for t in total]
 
-    def shows_menu(self):
-        # MENU_PROBE is in 640x480 pixels: the r_renderScale runs take their
-        # screenshots at the render size
+    def mean_at(self, box):
+        """The mean of a box in 640x480 pixels: the r_renderScale runs take
+        their screenshots at the render size."""
         sx, sy = self.width / 640.0, self.height / 480.0
-        x0, y0, x1, y1 = MENU_PROBE
-        r, g, b = self.mean((int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy)))
+        x0, y0, x1, y1 = box
+        return self.mean((int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy)))
+
+    def shows_menu(self):
+        r, g, b = self.mean_at(MENU_PROBE)
         return g > 200 and r < 20 and b < 20
 
     def lamp_yaw(self):
@@ -433,6 +460,7 @@ def main():
     shots, shown, logs, errors, last_log = {}, {}, {}, [], ''
     runs = [(name, args, SCENE, shown_shot(name) if name in SCALE_RUNS else ()) for name, args in RUNS.items()]
     runs += [(name, args, scene, ()) for name, (scene, args) in DLIGHT_RUNS.items()]
+    runs += [(name, args, scene, after) for name, (scene, args, after) in SHADOW_RUNS.items()]
     runs += [(name, args, SCENE, CONSOLE) for name, args in GRADE_RUNS.items()]
     runs += [(name, args, scene, ()) for name, (scene, args) in MIRROR_RUNS.items()]
     runs.append(('video', VIDEO_ARGS, VIDEO_SCENE, VIDEO_AFTER))
@@ -510,6 +538,22 @@ def main():
         check(gain('dlight_room', FLOOR_UNDER_LIGHT) >= 10, 'r_dlightMode 2 does not light the floor')
         check(gain('dlight_room', WALL_ABOVE_LIGHT) > gain('dlight_pixel', WALL_ABOVE_LIGHT) + 2,
               'r_dlightMode 2 reaches no farther than the per-pixel light')
+        dark = shots['shadow_nolight']
+        for name in SHADOW_RUNS:
+            post, beside, grate, hole = (shots[name].mean_at(box)[2] - dark.mean_at(box)[2]
+                                         for box in (POST_SHADOW, BESIDE_POST, GRATE_SHADOW, GRATE_HOLE))
+            if name == 'shadow_nolight':
+                continue
+            print('  %s: behind the post +%.1f, beside it +%.1f, behind the grate +%.1f, its hole +%.1f'
+                  % (name, post, beside, grate, hole))
+            if name == 'shadow_off':
+                lit = post, beside, grate, hole
+                check(min(lit) >= 10, 'the light of the shadow scene is too weak for the test')
+                continue
+            check(post <= 1, '%s: the post casts no shadow' % name)
+            check(grate <= 1, '%s: the grate casts no shadow' % name)
+            check(abs(beside - lit[1]) <= 1.5, '%s: a shadow next to that of the post' % name)
+            check(abs(hole - lit[3]) <= 1.5, '%s: the hole of the grate casts a shadow' % name)
         print('41st dynamic light, blue gain on the wall: first come first served %.1f, by priority %.1f'
               % (gain('crowd_classic', WALL_AT_LIGHT), gain('crowd', WALL_AT_LIGHT)))
         check(gain('crowd_classic', WALL_AT_LIGHT) <= 1, 'the classic limit kept the 41st light (test no longer meaningful)')

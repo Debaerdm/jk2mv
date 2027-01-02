@@ -4,9 +4,9 @@
 The retail JK2 assets can't be used in CI, so this writes the minimum the
 engine needs to start a server and a client: an assets5.pk3 placeholder,
 empty string packages, a bot list, a menu list with a stand-in full screen
-main menu and a tiny box map (maps/ci_box.bsp, and ci_fog.bsp with a global
-fog). The mvsdk assets built with the engine (assetsmv.pk3, assetsmv2.pk3)
-are copied from the build output.
+main menu and a tiny box map (maps/ci_box.bsp, ci_fog.bsp with a global fog,
+and ci_shadow.bsp with what casts shadows). The mvsdk assets built with the
+engine (assetsmv.pk3, assetsmv2.pk3) are copied from the build output.
 
 usage: make_stub_base.py <output dir> <directory holding the built base/>
 """
@@ -48,6 +48,14 @@ SCENE_SURFACES = [
     # a mirror on the back wall, behind the cameras of the other scenes; its
     # edge runs through the middle of the lamp's reflection
     ('textures/ci/mirror', [(-508, 0, 96), (-508, 200, 96), (-508, 200, 320), (-508, 0, 320)], (255, 255, 255)),
+]
+
+# ci_shadow: between the light of testscene ci_shadow 200 0 96 0 0 dlight and
+# the wall behind it, a post and a grate. The texture of the grate is solid on
+# the side of the light, the rest of it is a hole.
+SHADOW_SURFACES = SCENE_SURFACES + [
+    ('textures/ci/wall', [(420, 24, 0), (420, 34, 0), (420, 34, 384), (420, 24, 384)], (60, 60, 70)),
+    ('textures/ci/grate', [(420, -16, 0), (420, -64, 0), (420, -64, 384), (420, -16, 384)], (60, 60, 70)),
 ]
 
 # Full screen like the retail main menu, so the tests go through the same
@@ -97,16 +105,24 @@ SCENE_SHADERS = (
     # the reflection, a little darker
     'textures/ci/mirror\n{\n\tportal\n\tcull none\n\t{\n\t\tmap $whiteimage\n\t\tblendfunc GL_DST_COLOR GL_ZERO\n'
     '\t\trgbGen const ( 0.8 0.8 0.8 )\n\t\tdepthWrite\n\t}\n}\n'
+    'textures/ci/grate\n{\n\tcull none\n\t{\n\t\tclampmap textures/ci/grate.tga\n\t\talphaFunc GE128\n'
+    '\t\trgbGen vertex\n\t}\n}\n'
     # global fog of ci_fog: its color fills the screen before each frame
     'textures/ci/fog\n{\n\tfogparms ( 0.3 0.1 0.1 ) 8192\n}\n'
 )
 
 
-def scene_lumps(first_shader):
-    """Shaders, vertexes, indexes and surfaces of SCENE_SURFACES."""
+def grate_tga(size=8):
+    """A white texture, solid on the left half."""
+    row = b'\xff\xff\xff\xff' * (size // 2) + b'\xff\xff\xff\x00' * (size // 2)
+    return struct.pack('<3B5x4H2B', 0, 0, 2, 0, 0, size, size, 32, 8) + row * size
+
+
+def scene_lumps(first_shader, scene):
+    """Shaders, vertexes, indexes and surfaces of a list like SCENE_SURFACES."""
     names = []
     verts = indexes = surfaces = b''
-    for i, (shader, corners, rgb) in enumerate(SCENE_SURFACES):
+    for i, (shader, corners, rgb) in enumerate(scene):
         if shader not in names:
             names.append(shader)
         e1 = [corners[1][k] - corners[0][k] for k in range(3)]
@@ -132,9 +148,9 @@ def scene_lumps(first_shader):
     return shaders, verts, indexes, surfaces
 
 
-def make_box_bsp(path, fog=False):
+def make_box_bsp(path, fog=False, scene=SCENE_SURFACES):
     """Minimal RBSP v1 map: one solid floor brush, one node, two leafs, and
-    the visible SCENE_SURFACES in the open leaf; with fog, a global fog."""
+    the visible surfaces of scene in the open leaf; with fog, a global fog."""
     size = 1024.0
     ents = (
         '{\n"classname" "worldspawn"\n}\n'
@@ -147,9 +163,9 @@ def make_box_bsp(path, fog=False):
         ents += b'\0'
 
     shaders = struct.pack('64sii', b'textures/common/caulk', 0, 1)  # CONTENTS_SOLID
-    scene_shaders, verts, indexes, surfaces = scene_lumps(1)
+    scene_shaders, verts, indexes, surfaces = scene_lumps(1, scene)
     shaders += scene_shaders
-    num_surfaces = len(SCENE_SURFACES)
+    num_surfaces = len(scene)
 
     planes_def = [
         ((0, 0, 1), 0), ((0, 0, -1), 0),            # floor top
@@ -238,6 +254,8 @@ def main():
 
     make_box_bsp(os.path.join(base, 'maps', 'ci_box.bsp'))
     make_box_bsp(os.path.join(base, 'maps', 'ci_fog.bsp'), fog=True)
+    make_box_bsp(os.path.join(base, 'maps', 'ci_shadow.bsp'), scene=SHADOW_SURFACES)
+    write(os.path.join(base, 'textures', 'ci', 'grate.tga'), grate_tga())
 
     for name in ('assetsmv.pk3', 'assetsmv2.pk3'):
         src = os.path.join(built, 'base', name)

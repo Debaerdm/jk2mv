@@ -445,6 +445,7 @@ if (BuildMVMP)
 		"renderer/tr_renderscale.h"
 		"renderer/tr_capturering.h"
 		"renderer/tr_portalrect.h"
+		"renderer/tr_shadowcube.h"
 
 		"renderer/tr_WorldEffects.cpp"
 		"renderer/tr_animation.cpp"
@@ -462,6 +463,7 @@ if (BuildMVMP)
 		"renderer/tr_light.cpp"
 		"renderer/tr_lightpass.cpp"
 		"renderer/tr_lightreach.cpp"
+		"renderer/tr_lightshadow.cpp"
 		"renderer/tr_marks.cpp"
 		"renderer/tr_motionblur.cpp"
 		"renderer/tr_noise.cpp"
@@ -472,6 +474,7 @@ if (BuildMVMP)
 		"renderer/tr_scene.cpp"
 		"renderer/tr_shade.cpp"
 		"renderer/tr_shade_calc.cpp"
+		"renderer/tr_shadowcube.cpp"
 		"renderer/tr_shadows.cpp"
 		"renderer/tr_sky.cpp"
 		"renderer/tr_surface.cpp"

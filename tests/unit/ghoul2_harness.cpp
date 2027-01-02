@@ -139,7 +139,8 @@ float ProjectRadius( float r, vec3_t location ) {
 }
 
 // only with r_dlightMode 2, which the harness never sets
-void R_LightPassModel( trRefEntity_t *ent, float radius ) {
+qboolean R_LightPassModel( trRefEntity_t *ent, float radius ) {
+	return qtrue;
 }
 
 void R_SetupEntityLighting( const trRefdef_t *refdef, trRefEntity_t *ent ) {
