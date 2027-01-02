@@ -109,6 +109,25 @@ def exit_error(rc):
     return 'exit code %s' % rc
 
 
+def crash_logs(work):
+    """The crash logs there are: in the working directory, or in ~/.jk2mv
+    without BuildPortableVersion."""
+    return set(glob.glob(os.path.join(work, 'crashlog-*.txt')) +
+               glob.glob(os.path.expanduser('~/.jk2mv/crashlog-*.txt')))
+
+
+def print_crash(rc, log, crashes):
+    """The last lines of a run that crashed or hung, and its crash logs."""
+    print('--- a run ended with %s, its last lines:' % exit_error(rc))
+    print('\n'.join(log.splitlines()[-40:]))
+    for path in sorted(crashes):
+        with open(path, encoding='latin-1') as f:
+            crash = f.read()
+        # without the registers
+        print('--- %s:' % path)
+        print(re.sub(r'---Machine Context-+\n.*?\n(?=---)', '', crash, flags=re.S)[:8000])
+
+
 def run_client(client, work, args, env=None):
     """Runs the client on the stub game directory: exit code and log. args
     come after the defaults and can override them."""
@@ -116,6 +135,7 @@ def run_client(client, work, args, env=None):
     cmd = [client, '+set', 'fs_basepath', work, '+set', 'fs_homepath', work,
            '+set', 'r_allowsoftwaregl', '1', '+set', 'r_fullscreen', '0', '+set', 'r_mode', '3',
            '+set', 's_initsound', '0', '+set', 'com_introplayed', '1'] + args
+    older = crash_logs(work)
     try:
         proc = subprocess.run(cmd, cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               timeout=180)
@@ -125,6 +145,8 @@ def run_client(client, work, args, env=None):
     # drop color codes and the com_timestamps prefix of the console output
     log = re.sub(r'\x1b\[[0-9;]*m', '', out)
     log = re.sub(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ', '', log, flags=re.M)
+    if rc == 'timeout' or rc < 0:
+        print_crash(rc, log, crash_logs(work) - older)
     return rc, log
 
 
@@ -298,7 +320,7 @@ def check_video_capture_memory(client, work, fail_malloc):
     for marker in FATAL_MARKERS:
         if marker in log:
             errors.append('without video capture memory: log contains %r' % marker)
-    if 'video: not enough memory' in log:
+    if 'video: not enough memory for' in log:
         errors.append('without video capture memory: the client buffer failed (test no longer meaningful)')
     if 'not enough memory to capture a 642x480 frame' not in log:
         errors.append('without video capture memory: no warning from the renderer')

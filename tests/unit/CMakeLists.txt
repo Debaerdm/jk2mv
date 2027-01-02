@@ -356,20 +356,20 @@ target_link_libraries(ghoul2_harness PUBLIC ${MINIZIP_LIBRARIES} ${ZLIB_LIBRARIE
 add_executable(test_ghoul2 test_ghoul2.cpp)
 mv_apply_common_target_definitions(test_ghoul2)
 target_link_libraries(test_ghoul2 PRIVATE ghoul2_harness GTest::gtest)
-gtest_discover_tests(test_ghoul2 DISCOVERY_MODE POST_BUILD)
+gtest_discover_tests(test_ghoul2 DISCOVERY_MODE POST_BUILD DISCOVERY_TIMEOUT 60)
 
 # FE-3: when the Ghoul2 caches are reused and when they are rebuilt
 add_executable(test_ghoul2_cache test_ghoul2_cache.cpp)
 mv_apply_common_target_definitions(test_ghoul2_cache)
 target_link_libraries(test_ghoul2_cache PRIVATE ghoul2_harness GTest::gtest)
-gtest_discover_tests(test_ghoul2_cache DISCOVERY_MODE POST_BUILD)
+gtest_discover_tests(test_ghoul2_cache DISCOVERY_MODE POST_BUILD DISCOVERY_TIMEOUT 60)
 
 # Marks on the world (R_MarkFragments): the quick rejects against the plain
 # algorithm, bit for bit. The harness brings tr and the math library.
 add_executable(test_tr_marks test_tr_marks.cpp ${CMAKE_SOURCE_DIR}/src/renderer/tr_marks.cpp)
 mv_apply_common_target_definitions(test_tr_marks)
 target_link_libraries(test_tr_marks PRIVATE ghoul2_harness GTest::gtest_main)
-gtest_discover_tests(test_tr_marks DISCOVERY_MODE POST_BUILD)
+gtest_discover_tests(test_tr_marks DISCOVERY_MODE POST_BUILD DISCOVERY_TIMEOUT 60)
 
 # The micro-benchmarks: run bench_ghoul2 by hand to time a change; ctest only
 # runs it briefly so that it keeps building and working (it never fails on

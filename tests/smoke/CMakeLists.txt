@@ -23,6 +23,7 @@ endif()
 if(TARGET ${MVMP})
   # preloaded to make the capture buffers fail
   add_library(fail_malloc SHARED fail_malloc.c)
+  target_link_libraries(fail_malloc PRIVATE ${CMAKE_DL_LIBS})
   # preloaded to report GL calls made without a context
   add_library(gl_context_check SHARED gl_context_check.c)
   target_link_libraries(gl_context_check PRIVATE ${CMAKE_DL_LIBS})
