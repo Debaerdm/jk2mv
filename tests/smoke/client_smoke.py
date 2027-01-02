@@ -131,7 +131,8 @@ def print_crash(rc, log, crashes):
 def run_client(client, work, args, env=None):
     """Runs the client on the stub game directory: exit code and log. args
     come after the defaults and can override them."""
-    env = dict(dict(os.environ, SDL_VIDEODRIVER='offscreen', LIBGL_ALWAYS_SOFTWARE='1'), **(env or {}))
+    env = dict(dict(os.environ, SDL_VIDEODRIVER='offscreen', LIBGL_ALWAYS_SOFTWARE='1', JK2MV_NO_DIALOG='1'),
+               **(env or {}))
     cmd = [client, '+set', 'fs_basepath', work, '+set', 'fs_homepath', work,
            '+set', 'r_allowsoftwaregl', '1', '+set', 'r_fullscreen', '0', '+set', 'r_mode', '3',
            '+set', 's_initsound', '0', '+set', 'com_introplayed', '1'] + args
@@ -217,6 +218,24 @@ def jpeg_size(data):
 
 
 # the video starts on the test scene, a frame per engine frame
+def check_scene_after_menu(client, work):
+    """Errors of the test scene started once the menu was up. The scene is
+    then the first thing drawn since the renderer's restart (at startup, cvars
+    like r_gamma flush the render commands before it), and what the look at
+    the map's mirror left in the back end crashed it."""
+    rc, log = run_client(client, work, ['+wait', '30', '+testscene', 'ci_box', '-256', '0', '96', '+wait', '5',
+                                        '+quit'])
+    with open(os.path.join(work, 'client_scene.log'), 'w') as f:
+        f.write(log)
+    errors = []
+    if exit_error(rc):
+        errors.append('scene after the menu: ' + exit_error(rc))
+    for marker in FATAL_MARKERS:
+        if marker in log:
+            errors.append('scene after the menu: log contains %r' % marker)
+    return errors
+
+
 VIDEO_SCENE = ['+set', 'cl_aviMotionJpeg', '1', '+testscene', 'ci_box', '-256', '0', '96', '+wait', '5']
 
 
@@ -435,6 +454,7 @@ def main():
             errors.append('the presets did not ask for a renderer restart')
         print('preset ultra changed %d cvars, preset classic %d' % (len(ultra[0]), len(classic[0])))
 
+    errors += check_scene_after_menu(client, work)
     errors += check_motion_jpeg(client, work)
     errors += check_full_console_video(client, work)
     if fail_malloc:

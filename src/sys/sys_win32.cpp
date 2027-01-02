@@ -754,7 +754,10 @@ void Sys_WriteCrashlog() {
 		"A crashlog has been written to the file %s.\n\n"
 		"If you think this needs to be fixed, send this file to the JK2MV developers.", path);
 #ifndef DEDICATED
-	MessageBoxA(NULL, err_msg, "JK2MV Crashed", MB_OK | MB_ICONERROR | MB_TOPMOST);
+	// set by the tests: nobody would close the window
+	if (!getenv("JK2MV_NO_DIALOG")) {
+		MessageBoxA(NULL, err_msg, "JK2MV Crashed", MB_OK | MB_ICONERROR | MB_TOPMOST);
+	}
 #else
 	fprintf(stderr, err_msg);
 #endif

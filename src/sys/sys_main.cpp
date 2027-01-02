@@ -133,7 +133,9 @@ static void Sys_ErrorDialog(const char *error) {
 		fclose(fp);
 
 		const char *errorMessage = va("%s\n\nThe error log was written to %s", error, crashLogPath);
-		if (SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", errorMessage, NULL) < 0) {
+		// set by the tests: nobody would close the window
+		if (getenv("JK2MV_NO_DIALOG") ||
+			SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", errorMessage, NULL) < 0) {
 			fprintf(stderr, "%s", errorMessage);
 		}
 	} else {

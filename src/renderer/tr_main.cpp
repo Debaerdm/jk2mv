@@ -971,7 +971,14 @@ qboolean R_MirrorViewBySurface (drawSurf_t *drawSurf, int entityNum) {
 	}
 
 	// trivially reject portal/mirror
-	if ( SurfIsOffscreen( drawSurf, portalRect ) ) {
+	const qboolean offscreen = SurfIsOffscreen( drawSurf, portalRect );
+
+	// its triangles are in the back end's batch, which took them for the end
+	// of a 2D one: drawn without an entity (a crash) when the view is the
+	// first thing drawn since the renderer started
+	tess.numVertexes = 0;
+	tess.numIndexes = 0;
+	if ( offscreen ) {
 		return qfalse;
 	}
 

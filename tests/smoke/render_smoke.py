@@ -386,7 +386,7 @@ def compare_shown(frame, window, step=3):
 
 
 def run(client, work, name, args, scene=SCENE, after=()):
-    env = dict(os.environ, SDL_VIDEODRIVER='offscreen', LIBGL_ALWAYS_SOFTWARE='1')
+    env = dict(os.environ, SDL_VIDEODRIVER='offscreen', LIBGL_ALWAYS_SOFTWARE='1', JK2MV_NO_DIALOG='1')
     for cfg in ('jk2mvconfig.cfg', 'jk2mvglobal.cfg'):   # archived r_ settings of the previous run
         path = os.path.join(work, 'base', cfg)
         if os.path.exists(path):
