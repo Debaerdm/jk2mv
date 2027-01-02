@@ -26,7 +26,7 @@ capacity src/botlib/be_ai_chat.cpp if (handle <= 0 || handle > MAX_CLIENTS)
 capacity src/botlib/be_ai_chat.cpp for( n = 0; n < MAX_CLIENTS; n++ ) {
 capacity src/botlib/be_ai_chat.cpp for (i = 1; i <= MAX_CLIENTS; i++)
 capacity src/botlib/be_ai_chat.cpp if (handle <= 0 || handle > MAX_CLIENTS)
-capacity src/botlib/be_ai_chat.cpp for(i = 0; i < MAX_CLIENTS; i++)
+capacity src/botlib/be_ai_chat.cpp for(i = 1; i <= MAX_CLIENTS; i++)
 capacity src/botlib/be_ai_chat.cpp for(i = 0; i < MAX_CLIENTS; i++)
 capacity src/botlib/be_ai_goal.cpp bot_goalstate_t *botgoalstates[MAX_CLIENTS + 1];
 capacity src/botlib/be_ai_goal.cpp if (handle <= 0 || handle > MAX_CLIENTS)

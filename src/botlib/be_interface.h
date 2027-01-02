@@ -38,3 +38,8 @@ extern int bot_developer;					//true if developer is on
 //
 int Sys_MilliSeconds(void);
 
+//these print an error and return qfalse if the number is not a client, or if
+//the library is not setup; str is the name of the caller
+qboolean ValidClientNumber(int num, const char *str);
+qboolean BotLibSetup(const char *str);
+

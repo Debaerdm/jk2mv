@@ -121,6 +121,7 @@ L'étape 1 prépare le moteur sans rien changer : mêmes octets réseau, mêmes 
 
 - Un numéro de joueur ou d'entité qui vient du réseau, d'un module, de botlib ou d'un cvar se compare à la limite courante (`MV_MaxClients()`, `MV_MaxGEntities()`).
   - Sauf avant le choix de la version : la ligne courante est alors celle de la carte précédente, ou de `PROTOCOL_UNDEF` sur un serveur qui démarre. `SV_BoundMaxClients`, appelé par `SV_Startup` et `SV_ChangeMaxClients` avant ce choix, borne donc `sv_maxclients` par `MAX_CLIENTS`, la capacité du moteur.
+  - Un module de jeu peut passer n'importe quel numéro. `SV_LocateGameData` et `MVAPI_LocateGameData` refusent un nombre d'entités au-delà de la limite, et chacun revérifie le tableau de l'autre pour le nouveau nombre. Un `ps.clientNum` qui n'est pas celui d'un joueur n'a ni filtre (`snapshotIgnore`, `snapshotEnforce`) ni bit de diffusion (`broadcastClients`). Les commandes des bots ne vont qu'à un joueur, et botlib borne les numéros par le `maxclients` et le `maxentities` que le module lui donne.
 - Une sentinelle échangée avec un module, botlib ou `SV_Trace` vient de `MV_ENTITYNUM_NONE` ou `MV_ENTITYNUM_WORLD`.
 - Les boucles qui écrivent des baselines sur le réseau (gamestate, démos) s'arrêtent à `MV_MaxGEntities()`.
 - Une taille de tableau, une remise à zéro ou un parcours de tout un tableau et les pools de botlib gardent `MAX_*`.
@@ -139,7 +140,7 @@ L'étape 1 prépare le moteur sans rien changer : mêmes octets réseau, mêmes 
 
 - **Recensement** (test ctest `limits_census`) : `tests/limits/limits_census.py` relève chaque usage restant des symboles de limite dans `src/` et le compare à `tests/limits/allowlist.txt`.
   - Classes : `def` (définition), `capacity` (taille de tableau, pool), `wire` (encodage 15/16), `cs-layout` (configstrings 1.02-1.04), `abi` (structure partagée avec les modules), `dead` (code jamais compilé ni appelé).
-  - 114 usages classés. Un usage non classé fait échouer le test : on le convertit, ou on le classe avec sa raison.
+  - Un usage non classé fait échouer le test : on le convertit, ou on le classe avec sa raison.
   - Les accesseurs sont interdits dans le moteur de rendu, et `MV_CurrentLimits()` hors de common.cpp, où qu'ils soient sur la ligne.
   - `tests/limits/test_limits_census.py` (test ctest `limits_census_selftest`) vérifie ces règles sur de petits arbres écrits pour chaque cas.
 - **Repliement** : `tests/limits/verify_fold.py <build> <base>` compile chaque unité de jk2mvmp et jk2mvded deux fois : les sources de la base, et les sources courantes avec `-DMV_LIMITS_VERIFY_FOLD`, où les accesseurs redeviennent `MAX_CLIENTS` et `MAX_GENTITIES`.
@@ -148,6 +149,7 @@ L'étape 1 prépare le moteur sans rien changer : mêmes octets réseau, mêmes 
   - Seules exceptions : be_aas_main.cpp et be_interface.cpp, où la valeur par défaut de `maxentities` vient de `va()`, toujours « 1024 ».
   - Linux et binutils seulement, pas dans ctest.
 - **Tests figés**, en chiffres : 1022 et 1023 dans `SV_Trace`, les numéros d'entité sur 10 bits, l'empreinte d'une démo .dm_15 et d'une .dm_16, `sv_maxclients 64` ramené à 32 sur une carte 1.04 (test de fumée ; aujourd'hui par le plafond `MAX_CLIENTS` de `SV_BoundMaxClients`, avant le choix de la version).
+- **Numéros d'un module** : `test_sv_game_data`, `test_sv_bot` (le vrai sv_bot.cpp et toute la bibliothèque des bots, avec des gardes autour de chaque bloc de mémoire) et `SvSnapshotClientNumber.*`.
 - **Sondes** : avec une ligne plus petite (16 joueurs, 512 entités), `SV_Trace`, les baselines des démos et `MSG_*DeltaEntity` suivent la limite courante ; `SV_BoundMaxClients`, `SV_Startup` et `SV_ChangeMaxClients` ne la suivent pas (`SvBoundMaxClients.*`). `MvLimits.LegacyConfigstringLayout` échoue exprès dès que `MAX_CLIENTS`, `MAX_MODELS` ou `MAX_SOUNDS` montent sans table de configstrings par protocole.
 
 ### Pour l'étape 2
@@ -170,10 +172,3 @@ L'étape 1 prépare le moteur sans rien changer : mêmes octets réseau, mêmes 
 6. `MV_GetCurrentProtocol()` est commun au client et au serveur. Vérifier qu'aucun chemin ne lit un protocole côté client pendant qu'un serveur local en utilise un autre (lecture de démo, connexion ailleurs).
 7. Démos : ajouter `.dm_17`. `SvDemo.LegacyDemoBytesNeverChange` garde ses deux empreintes.
 8. Relancer le recensement et reclasser : les entrées `capacity` suivent les maximums d'elles-mêmes ; revoir les entrées `abi` et `dead`.
-
-À corriger avant qu'une ligne grandisse, dans une branche à part (ces correctifs changent le comportement) :
-- `SV_LocateGameData` et `MVAPI_LocateGameData` (sv_game_data.h) : `numGEntities` n'est pas borné par `MV_MaxGEntities()`.
-- `ValidEntityNumber` (be_interface.cpp) : `num > maxentities` devrait être `>=`.
-- be_ai_chat.cpp : la boucle d'arrêt parcourt 0 à `MAX_CLIENTS - 1` alors que les handles vont de 1 à `MAX_CLIENTS`.
-- sv_snapshot_entities.h : `snapshotIgnore`, `snapshotEnforce` et `broadcastClients[ps.clientNum/32]` sont indexés par `ps.clientNum`, que seul `MV_MaxGEntities()` borne (sv_snapshot_builder.h). Le comparer à `MV_MaxClients()`.
-- be_ea.cpp : les `EA_*` ne contrôlent pas le numéro de client.

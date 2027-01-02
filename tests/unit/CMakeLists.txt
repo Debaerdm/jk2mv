@@ -331,6 +331,22 @@ add_jk2mv_test(test_sv_init_clients
   test_sv_init_clients.cpp
 )
 
+# the entity arrays of a game module (the real engine header)
+add_jk2mv_test(test_sv_game_data
+  test_sv_game_data.cpp
+)
+
+# the numbers a game module passes to the bots (links the real engine sources:
+# the server's side and the whole bot library)
+file(GLOB BotlibSources CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/botlib/*.cpp)
+add_jk2mv_test(test_sv_bot
+  test_sv_bot.cpp
+  ${BotlibSources}
+  ${CMAKE_SOURCE_DIR}/src/server/sv_bot.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/q_shared.cpp
+  ${CMAKE_SOURCE_DIR}/src/qcommon/q_math.cpp
+)
+
 # ==============================================================================
 # Ghoul2 reference tests and micro-benchmarks (FE-16): the engine's skeleton,
 # bolt, collision and skinning code on synthetic GLA/GLM models, compiled with

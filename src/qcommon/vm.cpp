@@ -984,7 +984,7 @@ void VM_LocateGameDataCheck( const void *data, int entitySize, int num_entities 
 
 		// coming from a module so should be int32_t
 		assert( 0 < entitySize && entitySize <= INT32_MAX );
-		assert( 0 < num_entities && num_entities <= INT32_MAX );
+		assert( 0 <= num_entities && num_entities <= INT32_MAX );
 
 		if ( (uint64_t) entitySize * (uint64_t) num_entities > maxSize ) {
 			Com_Error( ERR_DROP, "LOCATE_GAME_DATA: memory overflow" );

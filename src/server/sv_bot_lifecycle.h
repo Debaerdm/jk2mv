@@ -15,6 +15,11 @@ SV_BotClientCommand
 ==================
 */
 void BotClientCommand( int client, const char *command ) {
+	if (client < 0 || sv_maxclients->integer <= client) {
+		Com_DPrintf( S_COLOR_YELLOW "SV_BotClientCommand: bad clientNum %i\n", client );
+		return;
+	}
+
 	SV_ExecuteClientCommand( &svs.clients[client], command, qtrue );
 }
 

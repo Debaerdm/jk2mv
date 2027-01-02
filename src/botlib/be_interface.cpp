@@ -81,13 +81,13 @@ int Sys_MilliSeconds(void)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-qboolean ValidClientNumber(int num, char *str)
+qboolean ValidClientNumber(int num, const char *str)
 {
-	if (num < 0 || num > botlibglobals.maxclients)
+	if (num < 0 || num >= botlibglobals.maxclients)
 	{
 		//weird: the disabled stuff results in a crash
 		botimport.Print(PRT_ERROR, "%s: invalid client number %d, [0, %d]\n",
-										str, num, botlibglobals.maxclients);
+										str, num, botlibglobals.maxclients - 1);
 		return qfalse;
 	} //end if
 	return qtrue;
@@ -98,12 +98,12 @@ qboolean ValidClientNumber(int num, char *str)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-qboolean ValidEntityNumber(int num, char *str)
+qboolean ValidEntityNumber(int num, const char *str)
 {
-	if (num < 0 || num > botlibglobals.maxentities)
+	if (num < 0 || num >= botlibglobals.maxentities)
 	{
 		botimport.Print(PRT_ERROR, "%s: invalid entity number %d, [0, %d]\n",
-										str, num, botlibglobals.maxentities);
+										str, num, botlibglobals.maxentities - 1);
 		return qfalse;
 	} //end if
 	return qtrue;
@@ -114,7 +114,7 @@ qboolean ValidEntityNumber(int num, char *str)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-qboolean BotLibSetup(char *str)
+qboolean BotLibSetup(const char *str)
 {
 	if (!botlibglobals.botlibsetup)
 	{

@@ -72,7 +72,6 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 
 	case G_LOCATE_GAME_DATA:
 		SV_LocateGameData( (sharedEntity_t *)VM_ArgArray(args[0], args[1], args[3], args[2]), args[2], args[3], (playerState_t *)VM_ArgArray(args[0], args[4], args[5], MV_MaxClients()), args[5] );
-		VM_LocateGameDataCheck( sv.gentitiesMV, sv.gentitySizeMV, sv.num_entities );
 		return 0;
 	case G_DROP_CLIENT:
 		SV_GameDropClient( args[1], VMAS(2) );
@@ -704,11 +703,7 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 	if (VM_MVAPILevel(gvm) >= 1) {
 		switch (args[0]) {
 		case G_MVAPI_LOCATE_GAME_DATA:
-		{
-			qboolean ret = MVAPI_LocateGameData((mvsharedEntity_t *)VM_ArgArray(args[0], args[1], args[3], args[2]), args[2], args[3]);
-			VM_LocateGameDataCheck( sv.gentitiesMV, sv.gentitySizeMV, sv.num_entities );
-			return ret;
-		}
+			return MVAPI_LocateGameData((mvsharedEntity_t *)VM_ArgArray(args[0], args[1], args[3], args[2]), args[2], args[3]);
 		case G_MVAPI_GET_CONNECTIONLESSPACKET:
 			return (int)MVAPI_GetConnectionlessPacket(VMAV(1, mvaddr_t), VMAP(2, char, args[3]), args[3]);
 		case G_MVAPI_SEND_CONNECTIONLESSPACKET:

@@ -68,6 +68,10 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 	int		c_fullsend;
 	byte	*clientpvs;
 	byte	*bitvector;
+	// The number comes from the game module. The filters and the broadcast
+	// bits of an entity have no place for one that is not a client.
+	const int		clientNum = frame->ps.clientNum;
+	const qboolean	isClient = (qboolean)( clientNum >= 0 && clientNum < MV_MaxClients() );
 
 	// during an error shutdown message we may need to transmit
 	// the shutdown message after the server has shutdown, so
@@ -125,8 +129,8 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 			// MV entities can be flagged to be sent only to specific
 			// clients (can't filter following spectators this way)
 			MV_ASSERT_LEGACY_MVAPI_CLIENTS();	// 32 clients: per API level in step 2
-			if ( mvEnt->snapshotIgnore[frame->ps.clientNum] ) continue;
-			else if ( mvEnt->snapshotEnforce[frame->ps.clientNum] )
+			if ( isClient && mvEnt->snapshotIgnore[clientNum] ) continue;
+			else if ( isClient && mvEnt->snapshotEnforce[clientNum] )
 			{
 				SV_AddEntToSnapshot( svEnt, ent, eNums );
 				continue;
@@ -140,13 +144,13 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 
 		// entities can be flagged to be sent to only one client
 		if ( ent->r.svFlags & SVF_SINGLECLIENT ) {
-			if ( ent->r.singleClient != frame->ps.clientNum ) {
+			if ( ent->r.singleClient != clientNum ) {
 				continue;
 			}
 		}
 		// entities can be flagged to be sent to everyone but one client
 		if ( ent->r.svFlags & SVF_NOTSINGLECLIENT ) {
-			if ( ent->r.singleClient == frame->ps.clientNum ) {
+			if ( ent->r.singleClient == clientNum ) {
 				continue;
 			}
 		}
@@ -157,7 +161,7 @@ static void SV_AddEntitiesVisibleFromPoint( vec3_t origin, clientSnapshot_t *fra
 		}
 
 		// broadcast entities are always sent, and so is the main player so we don't see noclip weirdness
-		if ( ent->r.svFlags & SVF_BROADCAST || (e == frame->ps.clientNum) || (ent->r.broadcastClients[frame->ps.clientNum/32] & (1<<(frame->ps.clientNum%32))))
+		if ( ent->r.svFlags & SVF_BROADCAST || (e == clientNum) || (isClient && (ent->r.broadcastClients[clientNum/32] & (1<<(clientNum%32)))))
 		{
 			SV_AddEntToSnapshot( svEnt, ent, eNums );
 			continue;

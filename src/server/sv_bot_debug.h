@@ -65,6 +65,8 @@ int BotImport_DebugPolygonCreate(int color, int numPoints, const vec3_t *points)
 
 	if (!debugpolygons)
 		return 0;
+	if (numPoints < 0 || numPoints > (int)ARRAY_LEN(debugpolygons->points))
+		return 0;
 
 	for (i = 1; i < bot_maxdebugpolys; i++)	{
 		if (!debugpolygons[i].inuse)

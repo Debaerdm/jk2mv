@@ -7,13 +7,16 @@
 // entities in the one cluster every client sees; the collision model, the
 // game module and the netchan are stand-ins.  The bench snapshots are read
 // back the way the client parses a snapshot (CL_ParseSnapshot), with the
-// engine's MSG_Read* functions.
+// engine's MSG_Read* functions.  The last tests are about the client number
+// of a playerstate, which the game module chooses.
 
 #include <gtest/gtest.h>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -110,8 +113,8 @@ svEntity_t *SV_SvEntityForGentity( sharedEntity_t *gEnt ) {
 	return &sv.svEntities[gEnt->s.number];
 }
 
-mvsharedEntity_t *MV_EntityNum( int ) {
-	throw std::runtime_error( "MV_EntityNum" );
+mvsharedEntity_t *MV_EntityNum( int num ) {
+	return (mvsharedEntity_t *)( (byte *)sv.gentitiesMV + sv.gentitySizeMV * num );
 }
 
 int VM_MVAPILevel( const vm_t * ) {
@@ -718,4 +721,73 @@ TEST_F( SvBenchBotSnapshots, ClientsAndTheRingStayTheSame ) {
 	EXPECT_EQ( memcmp( &off.ring[0], &on.ring[0], off.ring.size() * sizeof( entityState_t ) ), 0 );
 	EXPECT_FALSE( off.sentToHuman.empty() );
 	EXPECT_TRUE( off.sentToHuman == on.sentToHuman );
+}
+
+// ===========================================================================
+// the client number of a playerstate
+// ===========================================================================
+
+// an entity number: the server takes it, but the arrays and the bits an
+// entity has for the clients end before it
+static const int	kNotAClient = 200;
+
+static std::set<int> EntitiesOfTheLastSnapshot( const client_t *cl ) {
+	const clientSnapshot_t	*frame = &cl->frames[( cl->netchan.outgoingSequence - 1 ) & PACKET_MASK];
+	std::set<int>			numbers;
+
+	for ( int i = 0; i < frame->num_entities; i++ ) {
+		numbers.insert( SV_SnapshotEntity( frame->first_entity + i )->number );
+	}
+	return numbers;
+}
+
+TEST( SvSnapshotClientNumber, OneThatIsNotAClientHasNoBroadcastBits ) {
+	// where the bits of that client would be: in the state of the next entity
+	static_assert( offsetof( sharedEntity_t, r ) + offsetof( entityShared_t, broadcastClients ) + 4 * ( kNotAClient / 32 )
+		== sizeof( sharedEntity_t ) + offsetof( entityState_t, pos ) + offsetof( trajectory_t, trTime ), "choose another field" );
+
+	ResetServer();
+	client_t	*cl = Join( 0, false );
+
+	sv.svEntities[21].numClusters = 0;		// out of sight
+	gentities[22].s.pos.trTime = -1;
+	gameClients[0].clientNum = kNotAClient;
+	Frame( 50 );
+	EXPECT_EQ( 0u, EntitiesOfTheLastSnapshot( cl ).count( 21 ) );
+	EXPECT_EQ( 1u, EntitiesOfTheLastSnapshot( cl ).count( 22 ) );
+
+	// its own bits work for a client
+	gameClients[0].clientNum = 0;
+	gentities[21].r.broadcastClients[0] = 1;
+	Frame( 50 );
+	EXPECT_EQ( 1u, EntitiesOfTheLastSnapshot( cl ).count( 21 ) );
+}
+
+TEST( SvSnapshotClientNumber, OneThatIsNotAClientHasNoFilters ) {
+	static mvsharedEntity_t	mvEntities[WORLD_ENTITIES];
+	byte					*bytes = (byte *)mvEntities;
+
+	ResetServer();
+	client_t	*cl = Join( 0, false );
+
+	memset( mvEntities, 0, sizeof( mvEntities ) );
+	sv.gentitiesMV = mvEntities;
+	sv.gentitySizeMV = sizeof( mvEntities[0] );
+	sv.svEntities[31].numClusters = 0;		// out of sight
+
+	// where the filters of that client would be: in those of later entities
+	bytes[21 * sizeof( mvEntities[0] ) + offsetof( mvsharedEntity_t, snapshotIgnore ) + kNotAClient] = 1;
+	bytes[31 * sizeof( mvEntities[0] ) + offsetof( mvsharedEntity_t, snapshotEnforce ) + kNotAClient] = 1;
+	gameClients[0].clientNum = kNotAClient;
+	Frame( 50 );
+	EXPECT_EQ( 1u, EntitiesOfTheLastSnapshot( cl ).count( 21 ) );
+	EXPECT_EQ( 0u, EntitiesOfTheLastSnapshot( cl ).count( 31 ) );
+
+	// its own filters work for a client
+	gameClients[0].clientNum = 0;
+	mvEntities[21].snapshotIgnore[0] = 1;
+	mvEntities[31].snapshotEnforce[0] = 1;
+	Frame( 50 );
+	EXPECT_EQ( 0u, EntitiesOfTheLastSnapshot( cl ).count( 21 ) );
+	EXPECT_EQ( 1u, EntitiesOfTheLastSnapshot( cl ).count( 31 ) );
 }
