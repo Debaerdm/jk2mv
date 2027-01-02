@@ -26,12 +26,21 @@
 
 cvar_t	*r_captureAsync;
 
-static PFNGLGENBUFFERSPROC		qglGenBuffers;
-static PFNGLDELETEBUFFERSPROC	qglDeleteBuffers;
-static PFNGLBINDBUFFERPROC		qglBindBuffer;
-static PFNGLBUFFERDATAPROC		qglBufferData;
-static PFNGLMAPBUFFERPROC		qglMapBuffer;
-static PFNGLUNMAPBUFFERPROC		qglUnmapBuffer;
+// macOS's <OpenGL/gl.h> covers 1.5 with the functions themselves and defines
+// GL_VERSION_1_5, which leaves the PFN types of glext.h out
+typedef void ( APIENTRY *genBuffersProc_t )( GLsizei n, GLuint *buffers );
+typedef void ( APIENTRY *deleteBuffersProc_t )( GLsizei n, const GLuint *buffers );
+typedef void ( APIENTRY *bindBufferProc_t )( GLenum target, GLuint buffer );
+typedef void ( APIENTRY *bufferDataProc_t )( GLenum target, GLsizeiptr size, const void *data, GLenum usage );
+typedef void *( APIENTRY *mapBufferProc_t )( GLenum target, GLenum access );
+typedef GLboolean ( APIENTRY *unmapBufferProc_t )( GLenum target );
+
+static genBuffersProc_t		qglGenBuffers;
+static deleteBuffersProc_t	qglDeleteBuffers;
+static bindBufferProc_t		qglBindBuffer;
+static bufferDataProc_t		qglBufferData;
+static mapBufferProc_t		qglMapBuffer;
+static unmapBufferProc_t		qglUnmapBuffer;
 static PFNGLFENCESYNCPROC		qglFenceSync;
 static PFNGLCLIENTWAITSYNCPROC	qglClientWaitSync;
 static PFNGLDELETESYNCPROC		qglDeleteSync;
@@ -81,12 +90,12 @@ void R_InitCapture( void ) {
 			return;
 		}
 	}
-	qglGenBuffers = (PFNGLGENBUFFERSPROC)R_CaptureProc( "glGenBuffers" );
-	qglDeleteBuffers = (PFNGLDELETEBUFFERSPROC)R_CaptureProc( "glDeleteBuffers" );
-	qglBindBuffer = (PFNGLBINDBUFFERPROC)R_CaptureProc( "glBindBuffer" );
-	qglBufferData = (PFNGLBUFFERDATAPROC)R_CaptureProc( "glBufferData" );
-	qglMapBuffer = (PFNGLMAPBUFFERPROC)R_CaptureProc( "glMapBuffer" );
-	qglUnmapBuffer = (PFNGLUNMAPBUFFERPROC)R_CaptureProc( "glUnmapBuffer" );
+	qglGenBuffers = (genBuffersProc_t)R_CaptureProc( "glGenBuffers" );
+	qglDeleteBuffers = (deleteBuffersProc_t)R_CaptureProc( "glDeleteBuffers" );
+	qglBindBuffer = (bindBufferProc_t)R_CaptureProc( "glBindBuffer" );
+	qglBufferData = (bufferDataProc_t)R_CaptureProc( "glBufferData" );
+	qglMapBuffer = (mapBufferProc_t)R_CaptureProc( "glMapBuffer" );
+	qglUnmapBuffer = (unmapBufferProc_t)R_CaptureProc( "glUnmapBuffer" );
 	if ( !qglGenBuffers || !qglDeleteBuffers || !qglBindBuffer || !qglBufferData || !qglMapBuffer || !qglUnmapBuffer ) {
 		return;
 	}
